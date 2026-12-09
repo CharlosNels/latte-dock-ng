@@ -22,6 +22,13 @@ Item{
     property color borderColor: "transparent"
     property color shadowColor: "black"
 
+    //! Draw the "liquid glass" material (directional glow, silhouette lens and
+    //! brightness bias) on top of this fill. The backdrop blur itself comes from
+    //! the compositor; see GlassMaterial.qml. Only the Modern dock style opts in.
+    property bool glass: false
+    property real glassIntensity: 1.0
+    property bool glassLightFromTop: true
+
     property bool topBorder: false
     property bool leftBorder: false
     property bool bottomBorder: false
@@ -233,6 +240,21 @@ Item{
                 }
             }
         ]
+    }
+
+    //! Material overlay. Kept outside painter so it is not multiplied by the
+    //! fill opacity: a rim highlight is reflected light and stays visible on a
+    //! nearly transparent slab, where it used to fade away with the tint.
+    GlassMaterial {
+        id: glassMaterial
+        x: painter.x
+        y: painter.y
+        width: painter.width
+        height: painter.height
+        visible: main.glass
+        radius: painter.radius
+        intensity: main.glassIntensity
+        lightFromTop: main.glassLightFromTop
     }
 
 }

@@ -372,6 +372,7 @@ private Q_SLOTS:
     void preferredViewForShortcutsChangedSlot(Latte::View *view);
     void releaseGrab();
     void reloadSource();
+    void onPrepareForSleep(bool sleeping);
     void updateTransientWindowsTracking();
     void statusChanged(Plasma::Types::ItemStatus);
 

@@ -22,6 +22,12 @@ BackgroundProperties{
 
     readonly property alias panelBackgroundSvg: solidBackground
     readonly property bool modernDockStyle: root.roundedBackgroundEnabled
+
+    //! macOS-style frosted slab tint and outline for the Modern glass material.
+    //! Neutral cool white so the blurred wallpaper keeps supplying the colour
+    //! while the slab itself stays bright on every scheme.
+    readonly property color glassFillColor: Qt.rgba(0.94, 0.95, 0.97, 1.0)
+    readonly property color glassBorderColor: Qt.rgba(1.0, 1.0, 1.0, 0.55)
     readonly property int visualAlignment: latteView && latteView.alignment !== LatteCore.types.NoneAlignment ? latteView.alignment : myView.alignment
 
     //! Layer 0: Multi-Layer container in order to provide a consistent final element that acts
@@ -573,7 +579,12 @@ BackgroundProperties{
             return 0;
         }
 
-        backgroundColor: colorizerManager.backgroundColor
+        //! Modern glass slabs are frosted against a light neutral tint, the way
+        //! the macOS dock reads. Taking the colour from the theme turns the slab
+        //! into the theme's own fill - on dark schemes that is a dark smear over
+        //! the blurred wallpaper instead of a glass surface.
+        backgroundColor: barLine.modernDockStyle ? glassFillColor
+                                                 : colorizerManager.backgroundColor
         shadowColor: barLine.modernDockStyle ? Qt.rgba(0, 0, 0, 0.35) : barLine.customShadowColor
         shadowSize: {
             if (barLine.modernDockStyle) {
@@ -589,8 +600,15 @@ BackgroundProperties{
         }
         borderWidth: barLine.modernDockStyle ? 1 : 0
         borderColor: barLine.modernDockStyle
-                     ? Qt.rgba(colorizerManager.outlineColor.r, colorizerManager.outlineColor.g, colorizerManager.outlineColor.b, 0.55)
-                     : "transparent"
+                     ? glassBorderColor
+                     : Qt.rgba(colorizerManager.outlineColor.r, colorizerManager.outlineColor.g, colorizerManager.outlineColor.b, 0.55)
+
+        //! Modern dock: the slab gets its depth from the compositor blur plus the
+        //! GlassMaterial glow, silhouette lens and brightness bias. Classic mode
+        //! keeps the theme-provided panel painting untouched.
+        glass: barLine.modernDockStyle
+        //! A bottom dock is lit from above; a top dock sees the light from below.
+        glassLightFromTop: plasmoid.location !== PlasmaCore.Types.TopEdge
 
         roundness: {
             if (barLine.customRadiusIsEnabled) {
@@ -633,7 +651,8 @@ BackgroundProperties{
         active: root.panelOutline && !(root.hasExpandedApplet && root.plasmaBackgroundForPopups)
         sourceComponent: Colorizer.CustomBackground{
             backgroundColor: "transparent"
-            borderColor: colorizerManager.outlineColor
+            borderColor: barLine.modernDockStyle ? glassBorderColor
+                                                 : colorizerManager.outlineColor
             borderWidth: themeExtended ? themeExtended.outlineWidth : 1
             roundness: overlayedBackground.roundness
         }

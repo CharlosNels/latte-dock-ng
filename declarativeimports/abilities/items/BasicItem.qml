@@ -75,6 +75,14 @@ Item{
 
     property bool isMonochromaticForcedContentItem: false
 
+    //! Parabolic slots keep their resting size (see ParabolicItem.fixedSlot), so
+    //! the magnified icon is drawn over the adjacent slots instead of pushing
+    //! them away. Raise the zoomed delegate so it is not painted under the next
+    //! index in the same ListView; the value only changes once per wave.
+    z: (!isSeparator && _parabolicItem.zoom > 1.001)
+       ? (1000 + Math.round(_parabolicItem.zoom * 100))
+       : 0
+
     property bool isHiddenSpacerAnimated: true
     property bool isHiddenSpacerForcedShow: false
 

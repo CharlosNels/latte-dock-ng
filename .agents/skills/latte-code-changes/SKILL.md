@@ -13,6 +13,13 @@ description: Apply Latte Dock NG coding conventions and verify changes to C++, Q
   and reactive bindings. Verify generated modules in their intended host.
 - Preserve generated dependencies and plugin exports. Review relevant CI and
   packaging when dependencies change.
+- **Glass shaders**: Qt 6 loads `ShaderEffect` fragments from QSB only, so the
+  Modern dock's glass material ships as a committed
+  `containment/package/contents/ui/colorizer/shaders/glass.frag.qsb`. Run
+  `scripts/build-shaders.sh` after editing the `.frag` and commit both files;
+  `sourcecontracttest` fails when the pair is missing. `ShaderEffect` uniforms
+  are bound by declaration order, so a uniform added to the GLSL must be added
+  to `GlassMaterial.qml` at the same position.
 - Use the [build, test, and QML gates](../../../docs/development-testing-guide.md#required-verification).
   Build with `-j8` where practical. Use the [runtime skill](../latte-runtime-retest/SKILL.md)
   for desktop changes. Run `handbookdocumenttest` for direct handbook edits.

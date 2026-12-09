@@ -16,11 +16,28 @@ Item{
     width: Math.round(abilityItem.isHorizontal ? length : thickness)
     height: Math.round(abilityItem.isHorizontal ? thickness : length)
 
-    readonly property real length: (!abilityItem.visible || abilityItem.isSeparator) ? 0 : basicScalingLength
+    //! Immersive magnification: the layout slot keeps its resting size and only
+    //! the drawn content grows. Latte's historic behavior scales the slot too,
+    //! which moves every following delegate; the pointer then stays still while
+    //! the magnified item slides under it, the parabolic wave is recomputed from
+    //! the new offset and the layout grows again. That feedback loop is visible
+    //! as left-side jitter (a growing item pushes only its right neighbours, so
+    //! only the items before the pointer can shift it) and as a dock whose
+    //! length breathes on every mouse move. Fixed slots keep the dock geometry
+    //! constant: the icon is centered on the slot and may overlap its
+    //! neighbours, as in macOS-style magnification.
+    readonly property bool fixedSlot: true
+    readonly property real slotLength: abilityItem.abilities.metrics.totals.length
+    readonly property real slotThickness: abilityItem.abilities.metrics.totals.thickness
+                                          + abilityItem.abilities.metrics.margin.screenEdge
+
+    readonly property real length: (!abilityItem.visible || abilityItem.isSeparator) ? 0
+                                                                                    : (fixedSlot ? slotLength : basicScalingLength)
 
     readonly property real thickness: (!abilityItem.visible ? 0 : (abilityItem.isSeparator ?
                                                                        abilityItem.abilities.metrics.mask.thickness.normalForItems :
-                                                                       basicScalingThickness + abilityItem.abilities.metrics.margin.screenEdge))
+                                                                       (fixedSlot ? slotThickness
+                                                                                  : basicScalingThickness + abilityItem.abilities.metrics.margin.screenEdge)))
 
     property bool isParabolicEventBlocked: false
     property bool isUpdatingOnlySpacers: false

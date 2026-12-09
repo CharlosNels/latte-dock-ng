@@ -316,13 +316,30 @@ Item{
     property real layoutThickness: 0
 
     property real zoomScale: 1
-    readonly property real zoomMarginScale: 1 + (zoomScale - 1) * parabolic.factor.marginThicknessZoomInPercentage
+    //! With a fixed slot the applet margins must not grow either: scaledThickness
+    //! feeds the wrapper height, and a growing height would resize the dock on
+    //! every wave frame even though its length stays constant.
+    readonly property real zoomMarginScale: zoomInPlace ? 1
+                                                         : (1 + (zoomScale - 1) * parabolic.factor.marginThicknessZoomInPercentage)
 
     readonly property alias headThicknessMargin: _wrapperContainer.headThicknessMargin
     readonly property alias tailThicknessMargin: _wrapperContainer.tailThicknessMargin
     readonly property alias appletScreenMargin: _wrapperContainer.appliedEdgeMargin
 
     property int index: appletItem.index
+
+    //! Keep the wrapper's layout slot at its resting size and magnify the drawn
+    //! container instead. Growing the slot resizes the containment background
+    //! and moves every following item on each wave frame, which is what made the
+    //! dock breathe (and jitter) while the pointer moved. Mirrors
+    //! ParabolicItem.fixedSlot for the tasks applet.
+    readonly property bool zoomInPlace: true
+
+    //! Only icon-sized applets are magnified. Scaling a wide widget (system tray,
+    //! clock, application menu) with a transform would blur its native text, and
+    //! re-laying it out would move the neighbours; those widgets therefore keep
+    //! their size while they continue to relay the wave to their neighbours.
+    readonly property bool inPlaceMagnificationSupported: layoutLength <= appletItem.metrics.iconSize * 1.6
 
     property Item wrapperContainer: _wrapperContainer
     property Item overlayIconLoader: _overlayIconLoader
@@ -416,7 +433,8 @@ Item{
         when: latteView
               && (wrapper.zoomScale === 1
                   || communicator.parabolicEffectIsSupported
-                  || appletItem.externalAppletUsesFixedSlotSizing)
+                  || appletItem.externalAppletUsesFixedSlotSizing
+                  || wrapper.zoomInPlace)
         value: {
             if (appletItem.isInternalViewSplitter){
                 return 0;
@@ -440,7 +458,7 @@ Item{
         property: "layoutLength"
         when: latteView
               && !appletItem.isAutoFillApplet
-              && (wrapper.zoomScale === 1 || appletItem.externalAppletUsesFixedSlotSizing || wrapper.appletItem.isGlobalMenuApplet)
+              && (wrapper.zoomScale === 1 || appletItem.externalAppletUsesFixedSlotSizing || wrapper.appletItem.isGlobalMenuApplet || wrapper.zoomInPlace)
         value: {
             if (wrapper.panelPagerFollowsEdge) {
                 return wrapper.panelPagerLength;
@@ -515,7 +533,7 @@ Item{
         target: wrapper
         property: "disableThicknessScale"
         when: latteView
-        value: appletItem.externalAppletUsesFixedSlotSizing
+        value: wrapper.zoomInPlace || appletItem.externalAppletUsesFixedSlotSizing
     }
 
     Binding {
@@ -524,6 +542,10 @@ Item{
         when: latteView && !(appletItem.isAutoFillApplet || appletItem.indexerIsSupported)
         value: {
             var blockParabolicEffectInLength = false;
+
+            if (wrapper.zoomInPlace) {
+                return true;
+            }
 
             if (wrapper.appletItem.isGlobalMenuApplet) {
                 return true;
@@ -807,9 +829,11 @@ Item{
         clip: wrapper.appletItem.isGlobalMenuApplet
         width: root.isHorizontal ? _length : _thickness
         height: root.isHorizontal ? _thickness : _length
-        scale: appletItem.externalAppletUsesFixedSlotSizing ? wrapper.zoomScale : 1
+        scale: (appletItem.externalAppletUsesFixedSlotSizing
+                || (wrapper.zoomInPlace && wrapper.inPlaceMagnificationSupported)) ? wrapper.zoomScale : 1
         transformOrigin: {
-            if (!appletItem.externalAppletUsesFixedSlotSizing) {
+            if (!appletItem.externalAppletUsesFixedSlotSizing
+                    && !(wrapper.zoomInPlace && wrapper.inPlaceMagnificationSupported)) {
                 return Item.Center;
             }
 

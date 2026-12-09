@@ -47,6 +47,13 @@ Item {
     }
 
     function updateScale(istail, newScales) {
+        if (parabolic.slotsKeepSize) {
+            //! Fixed-size magnification: the row does not grow, so there is no
+            //! growth to re-center and an end spacer would stretch the dock.
+            length = 0;
+            return;
+        }
+
         var nextFactor = 0;
         for (var i=0; i<hiddenItemsCount; ++i) {
             if (i<newScales.length) {

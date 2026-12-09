@@ -64,7 +64,10 @@ Item {
     width: isInternalViewSplitter || (isGlobalMenuApplet && isHidden) ? 0 : computeWidth
     height: isInternalViewSplitter || (isGlobalMenuApplet && isHidden) ? 0 : computeHeight
     enabled: !isGlobalMenuApplet || !isHidden
-    z: isSortDragging ? 1600 : ((externalAppletDrawsAboveTasks && !isSystray) ? 1000 : 0)
+    z: isSortDragging ? 1600
+                      : ((wrapper.zoomScale > 1.001
+                          && (wrapper.inPlaceMagnificationSupported || externalAppletUsesFixedSlotSizing)) ? 1500
+                                                                                                          : ((externalAppletDrawsAboveTasks && !isSystray) ? 1000 : 0))
 
     // Prevent external applets from rendering beyond their allocated slot
     // and overlapping neighboring icons (e.g., digital clock text).

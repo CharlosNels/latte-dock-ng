@@ -10,6 +10,11 @@ import org.kde.latte.core as LatteCore
 import "./privates" as Ability
 
 Ability.ParabolicEffectPrivate {
+    //! The dock keeps its resting length while an item is magnified: item slots
+    //! no longer grow (see ParabolicItem.fixedSlot), so the layout must not add
+    //! parabolic end spacers either or the background would stretch anyway.
+    readonly property bool slotsKeepSize: true
+
     isEnabled: factor.zoom>1 && !root.editMode
     factor.zoom: {
         var storedZoom = LatteCore.WindowSystem.compositingActive && animations.active ? ( 1 + (plasmoid.configuration.zoomLevel / 20) ) : 1;

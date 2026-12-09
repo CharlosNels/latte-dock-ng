@@ -38,6 +38,7 @@
 // Qt
 #include <QAction>
 #include <QCoreApplication>
+#include <QDBusConnection>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
@@ -284,6 +285,17 @@ View::View(Plasma::Corona *corona, QScreen *targetScreen)
     }
 
     addLatteQmlImportPaths(containmentViewEngine(this).get());
+
+    //! On Wayland the compositor tears down and re-creates its outputs while
+    //! resuming from sleep. The dock can then be left with a shell surface that
+    //! no longer responds to its auto-hide edge, so the dock never comes back
+    //! even though the process is still alive. Recreating the view registers a
+    //! fresh surface with the compositor and restores the edge.
+    QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
+                                         QStringLiteral("/org/freedesktop/login1"),
+                                         QStringLiteral("org.freedesktop.login1.Manager"),
+                                         QStringLiteral("PrepareForSleep"),
+                                         this, SLOT(onPrepareForSleep(bool)));
 }
 
 View::~View()
@@ -532,6 +544,24 @@ void View::reloadSource()
         containmentViewEngine(this)->clearComponentCache();
         m_layout->recreateView(containment(), settingsWindowIsShown());
     }
+}
+
+void View::onPrepareForSleep(bool sleeping)
+{
+    if (sleeping || m_inDelete || !m_layout || !containment() || inEditMode()) {
+        return;
+    }
+
+    //! Give the compositor time to finish re-creating its outputs before the
+    //! dock surface is recreated on top of them.
+    QTimer::singleShot(2000, this, [this]() {
+        if (m_inDelete || !m_layout || !containment() || inEditMode()) {
+            return;
+        }
+
+        qCDebug(latteView) << "recreating view after system resume...";
+        reloadSource();
+    });
 }
 
 bool View::inDelete() const

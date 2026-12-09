@@ -435,6 +435,9 @@ private Q_SLOTS:
     // Meta hold on Wayland
     void metaHoldPreferenceIsAnOptInThatTheDialogDoesNotForce();
     void shortcutBadgeShadowEffectsAnchorToTheirLoader();
+
+    // Modern dock glass material
+    void modernGlassMaterialShipsACompiledShaderForEverySource();
 };
 
 void SourceContractTest::visibilityManagerBlockerWrappersDelegateTransitions()
@@ -6753,4 +6756,77 @@ void SourceContractTest::insertionRequestIsATypedOneShotProtocol()
     const QString containmentSource = QString::fromUtf8(containmentQml.readAll());
     QVERIFY(containmentSource.contains(QStringLiteral("fastLayoutManager.takeAppletInsertionIndex()")));
     QVERIFY(!containmentSource.contains(QStringLiteral("fastLayoutManager._latte_pendingInsertionIndex")));
+}
+
+//! Qt 6 loads ShaderEffect fragment shaders from QSB only, so a committed
+//! .frag.qsb has to exist for every .frag in the package. A missing or stale
+//! binary fails silently at runtime - the ShaderEffect just renders nothing and
+//! the dock loses its material - so pin the pairing here instead.
+void SourceContractTest::modernGlassMaterialShipsACompiledShaderForEverySource()
+{
+    const QString shaderDir = QStringLiteral(LATTE_SOURCE_DIR "/containment/package/contents/ui/colorizer/shaders");
+
+    QDir dir(shaderDir);
+    QVERIFY2(dir.exists(), qPrintable(shaderDir));
+
+    const QStringList frags = dir.entryList({QStringLiteral("*.frag")}, QDir::Files, QDir::Name);
+    QVERIFY(!frags.isEmpty());
+
+    for (const QString &frag : frags) {
+        QFileInfo compiled(shaderDir + QLatin1Char('/') + frag + QStringLiteral(".qsb"));
+        QVERIFY2(compiled.exists(), qPrintable(frag + QStringLiteral(" has no compiled .qsb")));
+        QVERIFY2(compiled.size() > 512, qPrintable(frag + QStringLiteral(" .qsb looks truncated")));
+
+        QFile binary(compiled.filePath());
+        QVERIFY(binary.open(QFile::ReadOnly));
+        // A QSB is a compressed binary container; a leading '#' means the source
+        // was copied over the binary (for example by an editor "save as").
+        QVERIFY(binary.read(1) != QByteArray("#"));
+    }
+
+    // The material must stay opt-in: only the Modern dock style sets `glass`.
+    QFile background(QStringLiteral(LATTE_SOURCE_DIR "/containment/package/contents/ui/background/MultiLayered.qml"));
+    QVERIFY(background.open(QFile::ReadOnly));
+    QVERIFY(QString::fromUtf8(background.readAll()).contains(QStringLiteral("glass: barLine.modernDockStyle")));
+
+    // The ShaderEffect must reference the committed binary and declare the
+    // uniforms in the same order as the shader's uniform block.
+    QFile material(QStringLiteral(LATTE_SOURCE_DIR "/containment/package/contents/ui/colorizer/GlassMaterial.qml"));
+    QVERIFY(material.open(QFile::ReadOnly));
+    const QString materialSource = QString::fromUtf8(material.readAll());
+    QVERIFY(materialSource.contains(QStringLiteral("Qt.resolvedUrl(\"shaders/glass.frag.qsb\")")));
+
+    QFile shader(shaderDir + QStringLiteral("/glass.frag"));
+    QVERIFY(shader.open(QFile::ReadOnly));
+    const QString shaderSource = QString::fromUtf8(shader.readAll());
+
+    // A uniform added to the shader without a matching QML property (or in a
+    // different order, which shifts every following offset in the uniform block)
+    // renders wrong colours with no warning. Compare the two ordered lists.
+    const QRegularExpression blockPattern(QStringLiteral("uniform buf \\{(.*?)\\};"),
+                                          QRegularExpression::DotMatchesEverythingOption);
+    const QRegularExpressionMatch blockMatch = blockPattern.match(shaderSource);
+    QVERIFY(blockMatch.hasMatch());
+
+    QStringList shaderUniforms;
+    const QRegularExpression memberPattern(QStringLiteral("(?:mat4|float|vec2|vec4)\\s+(\\w+)\\s*;"));
+    auto memberIterator = memberPattern.globalMatch(blockMatch.captured(1));
+    while (memberIterator.hasNext()) {
+        const QString name = memberIterator.next().captured(1);
+        if (name == QStringLiteral("qt_Matrix") || name == QStringLiteral("qt_Opacity")) {
+            continue;
+        }
+        shaderUniforms << name;
+    }
+
+    const int effectStart = materialSource.indexOf(QStringLiteral("ShaderEffect {"));
+    QVERIFY(effectStart >= 0);
+    QStringList qmlUniforms;
+    const QRegularExpression propertyPattern(QStringLiteral("property\\s+(?:real|vector2d)\\s+(\\w+)\\s*:"));
+    auto propertyIterator = propertyPattern.globalMatch(materialSource.mid(effectStart));
+    while (propertyIterator.hasNext()) {
+        qmlUniforms << propertyIterator.next().captured(1);
+    }
+
+    QCOMPARE(qmlUniforms, shaderUniforms);
 }

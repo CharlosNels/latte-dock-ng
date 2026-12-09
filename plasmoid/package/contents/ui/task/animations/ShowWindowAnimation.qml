@@ -156,7 +156,7 @@ SequentialAnimation{
             taskItem.visible = true;
             taskItem.parabolicItem.zoomLength = 1.0;
             taskItem.parabolicItem.zoomThickness = 1.0;
-            taskItem.parabolicItem.zoom = 1;
+            taskItem.parabolicItem.snapZoom(1);
             taskItem.parabolicItem.opacity = 1;
             taskItem.inAnimation = false;
         // The outgoing delegate already occupied this slot. A transient
@@ -178,7 +178,7 @@ SequentialAnimation{
             if (frozenTask && frozenTask.zoom>1) {
                 taskItem.parabolicItem.zoomLength = 1.0;
                 taskItem.parabolicItem.zoomThickness = 1.0;
-                taskItem.parabolicItem.zoom = keepFrozenZoomForCurrentTask() ? frozenTask.zoom : 1;
+                taskItem.parabolicItem.snapZoom(keepFrozenZoomForCurrentTask() ? frozenTask.zoom : 1);
                 tasksExtendedManager.removeFrozenTask(taskItem.launcherUrl);
             } else {
                 taskItem.parabolicItem.zoomLength = 1.0;

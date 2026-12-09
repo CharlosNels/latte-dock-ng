@@ -316,6 +316,22 @@ Item{
     property real layoutThickness: 0
 
     property real zoomScale: 1
+
+    //! Spring-driven magnification, mirroring ParabolicItem.zoomTarget for the
+    //! tasks applet: the parabolic wave writes zoomScaleTarget and the driver
+    //! below integrates zoomScale towards it with the shared symplectic spring
+    //! (abilities.parabolic.integrateSpring).
+    property real zoomScaleTarget: 1
+    property var zoomScaleSpring: ({ value: 1.0, velocity: 0.0 })
+    //! Mirror of zoomScaleSpring.velocity: reading it off the JS object would
+    //! not notify the driver's running binding.
+    property real zoomScaleVelocity: 0.0
+
+    //! True while the spring rests exactly on its target; see
+    //! ParabolicItem.zoomSettled for why this replaces equality with
+    //! factor.zoom.
+    readonly property bool zoomScaleSettled: zoomScaleVelocity === 0 && zoomScale === zoomScaleTarget
+
     //! With a fixed slot the applet margins must not grow either: scaledThickness
     //! feeds the wrapper height, and a growing height would resize the dock on
     //! every wave frame even though its length stays constant.
@@ -329,10 +345,10 @@ Item{
     property int index: appletItem.index
 
     //! Keep the wrapper's layout slot at its resting size and magnify the drawn
-    //! container instead. Growing the slot resizes the containment background
-    //! and moves every following item on each wave frame, which is what made the
-    //! dock breathe (and jitter) while the pointer moved. Mirrors
-    //! ParabolicItem.fixedSlot for the tasks applet.
+    //! container instead. Applets are widgets, not icons: re-laying a wide widget
+    //! out on every wave frame would blur its native text and shift every
+    //! neighbour. Task icons do grow their slots (ParabolicItem.fixedSlot is
+    //! false) so they push each other apart like the macOS fisheye.
     readonly property bool zoomInPlace: true
 
     //! Only icon-sized applets are magnified. Scaling a wide widget (system tray,
@@ -414,7 +430,9 @@ Item{
     }
 
     onZoomScaleChanged: {
-        if ((zoomScale === appletItem.parabolic.factor.zoom) && !appletItem.parabolic.directRenderingEnabled) {
+        //! See ParabolicItem.onZoomChanged: arm direct rendering on the first
+        //! elevated frame so spacers stop easing on every wave frame.
+        if (zoomScale > 1.001 && !appletItem.parabolic.directRenderingEnabled) {
             appletItem.parabolic.setDirectRenderingEnabled(true);
         }
 
@@ -1087,11 +1105,35 @@ Item{
         }
     }
 
-    Behavior on zoomScale {
-        NumberAnimation {
-            duration: (!appletItem.parabolic.directRenderingEnabled || restoreAnimation.running)
-                      ? 3 * appletItem.animationTime : 0
-            easing.type: Easing.OutCubic
+    //! Frame-synced spring driver. Runs only while the value is off target or
+    //! still moving, so a dock at rest costs nothing. frameTime (not
+    //! smoothFrameTime): the smoothed value restarts at ~10% of a frame on every
+    //! driver start, which made each gesture begin with a visible lag.
+    FrameAnimation {
+        id: zoomScaleSpringDriver
+        running: wrapper.zoomScale !== wrapper.zoomScaleTarget
+                 || wrapper.zoomScaleVelocity !== 0
+        onTriggered: wrapper.stepZoomScale(zoomScaleSpringDriver.frameTime)
+    }
+
+    function stepZoomScale(dt) {
+        var spring = wrapper.zoomScaleSpring;
+
+        if (appletItem.parabolic.integrateSpring(spring, dt, wrapper.zoomScaleTarget)) {
+            wrapper.zoomScaleVelocity = 0;
+            wrapper.zoomScale = wrapper.zoomScaleTarget;
+        } else {
+            wrapper.zoomScaleVelocity = spring.velocity;
+            wrapper.zoomScale = spring.value;
         }
+    }
+
+    //! Jump straight to a zoom value, bypassing the spring.
+    function snapZoomScale(value) {
+        wrapper.zoomScaleSpring.value = value;
+        wrapper.zoomScaleSpring.velocity = 0;
+        wrapper.zoomScaleTarget = value;
+        wrapper.zoomScaleVelocity = 0;
+        wrapper.zoomScale = value;
     }
 }// Main task area // id:wrapper

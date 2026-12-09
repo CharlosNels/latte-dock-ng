@@ -75,10 +75,10 @@ Item{
 
     property bool isMonochromaticForcedContentItem: false
 
-    //! Parabolic slots keep their resting size (see ParabolicItem.fixedSlot), so
-    //! the magnified icon is drawn over the adjacent slots instead of pushing
-    //! them away. Raise the zoomed delegate so it is not painted under the next
-    //! index in the same ListView; the value only changes once per wave.
+    //! The magnified icon grows its slot and pushes its neighbours aside, so the
+    //! delegates rarely overlap any more. Keep raising the zoomed delegate anyway:
+    //! during the first frames the spring leads the layout, and the icon must not
+    //! be painted under the next index of the same ListView.
     z: (!isSeparator && _parabolicItem.zoom > 1.001)
        ? (1000 + Math.round(_parabolicItem.zoom * 100))
        : 0
@@ -409,7 +409,9 @@ Item{
     }
 
     function slotClearZoom(){
-        abilityItem.parabolicItem.zoom = 1;
+        //! Drive the spring target instead of the value so the icon settles back
+        //! with the Rest preset instead of snapping.
+        abilityItem.parabolicItem.zoomTarget = 1;
     }
 
     // Feed drag pointer coordinates directly to the parabolic tracker when

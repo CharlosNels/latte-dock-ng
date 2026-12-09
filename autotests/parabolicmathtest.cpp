@@ -44,6 +44,74 @@ qreal parabolicVisualScaledLength(qreal iconSize, qreal lengthPaddings, qreal zo
 
 constexpr int DEFAULT_PARABOLIC_SPREAD = 3;
 
+// Replicates the cosine fisheye falloff from
+//   declarativeimports/abilities/definition/ParabolicEffect.qml
+// (scaleAtDistance / magnifyRadius).
+qreal parabolicMagnifyRadius(int spread)
+{
+    return qMax(1.0, spread / 2.0 + 0.5);
+}
+
+qreal parabolicScaleAtDistance(int spread, qreal zoom, qreal distanceInIcons)
+{
+    const qreal radius = parabolicMagnifyRadius(spread);
+    const qreal distance = qMin(qAbs(distanceInIcons), radius);
+    const qreal scale = 1.0 + (zoom - 1.0) * 0.5 * (1.0 + std::cos(M_PI * distance / radius));
+
+    //! Residual magnification is snapped to rest so strict equality with 1
+    //! keeps working in the item code.
+    return (scale < 1.0001) ? 1.0 : scale;
+}
+
+//! Symplectic Euler step, replicates ParabolicEffect::integrateSpring.
+struct SpringState {
+    qreal value{1.0};
+    qreal velocity{0.0};
+};
+
+bool integrateSpring(SpringState &state, qreal dt, qreal target,
+                     qreal springStiffness = 4900.0, qreal springDamping = 140.0,
+                     qreal restStiffness = 800.0, qreal restDamping = 56.0,
+                     qreal mass = 1.0)
+{
+    constexpr qreal VALUE_THRESHOLD = 0.0005;
+    constexpr qreal VELOCITY_THRESHOLD = 0.005;
+
+    if (qAbs(state.value - target) < VALUE_THRESHOLD && qAbs(state.velocity) < VELOCITY_THRESHOLD) {
+        state.value = target;
+        state.velocity = 0.0;
+        return true;
+    }
+
+    const qreal stiffness = (target > 1.0001) ? springStiffness : restStiffness;
+    const qreal damping = (target > 1.0001) ? springDamping : restDamping;
+    const qreal total = qBound(0.001, dt, 0.05);
+
+    //! Same fixed sub-stepping as the QML integrator: symplectic Euler is only
+    //! stable while step * omega_n < 2.
+    const qreal omega = std::sqrt(stiffness / mass);
+    const qreal maxStep = 0.25 / omega;
+    qreal remaining = total;
+
+    while (remaining > 0.000001) {
+        const qreal step = qMin(maxStep, remaining);
+        const qreal displacement = state.value - target;
+
+        state.velocity += ((-stiffness * displacement) + (-damping * state.velocity)) / mass * step;
+        state.value += state.velocity * step;
+
+        remaining -= step;
+    }
+
+    if (qAbs(state.value - target) < VALUE_THRESHOLD && qAbs(state.velocity) < VELOCITY_THRESHOLD) {
+        state.value = target;
+        state.velocity = 0.0;
+        return true;
+    }
+
+    return false;
+}
+
 } // namespace
 
 class ParabolicMathTest : public QObject
@@ -69,6 +137,20 @@ private Q_SLOTS:
     void visualScaledThicknessEqualsClean();
 
     void spreadDefaultIsThree();
+
+    void spreadMapsToMacOsMagnifyRadius();
+    void adjacentIconKeepsItsOldMagnification();
+    void cosinePeakTracksPointer();
+    void cosineReachesUnityAtRadius();
+    void cosineIsSymmetricAndMonotonic();
+    void cosineSlopeVanishesAtRadius();
+    void hoveredItemIsNotPinnedAtItemEdges();
+    void neighbourScalesDecreaseOutwards();
+    void nearRestScalesSnapToOne();
+    void springReachesNinetyPercentQuickly();
+    void springDoesNotOvershoot();
+    void springStaysStableOnDroppedFrames();
+    void springSettlesExactlyOnTarget();
 
     void typicalDesktopTaskbarZoom();
     void maxSliderValueZoom();
@@ -170,6 +252,190 @@ void ParabolicMathTest::visualScaledThicknessEqualsClean()
 void ParabolicMathTest::spreadDefaultIsThree()
 {
     QCOMPARE(DEFAULT_PARABOLIC_SPREAD, 3);
+}
+
+void ParabolicMathTest::spreadMapsToMacOsMagnifyRadius()
+{
+    // spread is a three-step UI setting; the falloff is defined against the
+    // radius in icon units, not against the raw spread value.
+    QCOMPARE(parabolicMagnifyRadius(3), 2.0);
+    QCOMPARE(parabolicMagnifyRadius(5), 3.0);
+    QCOMPARE(parabolicMagnifyRadius(7), 4.0);
+}
+
+void ParabolicMathTest::adjacentIconKeepsItsOldMagnification()
+{
+    // The radius mapping deliberately keeps the neighbour the old linear ramp
+    // produced (spread 3, pointer centred: 1 + 0.5 * 0.5), so the change is
+    // additive: a smoother tail, not a weaker wave.
+    const qreal zoom = 1.5;
+    const qreal oldNeighbour = 1.0 + (zoom - 1.0) * 0.5;
+
+    QCOMPARE(parabolicScaleAtDistance(3, zoom, 1.0), oldNeighbour);
+}
+
+void ParabolicMathTest::cosinePeakTracksPointer()
+{
+    for (qreal zoom : {1.2, 1.5, 2.0, 2.5}) {
+        QCOMPARE(parabolicScaleAtDistance(3, zoom, 0.0), zoom);
+    }
+}
+
+void ParabolicMathTest::cosineReachesUnityAtRadius()
+{
+    for (int spread : {3, 5, 7}) {
+        const qreal radius = parabolicMagnifyRadius(spread);
+        QVERIFY(qAbs(parabolicScaleAtDistance(spread, 2.0, radius) - 1.0) < 1e-9);
+        QVERIFY(qAbs(parabolicScaleAtDistance(spread, 2.0, radius + 5.0) - 1.0) < 1e-9);
+    }
+}
+
+void ParabolicMathTest::cosineIsSymmetricAndMonotonic()
+{
+    const qreal zoom = 1.5;
+    const qreal radius = parabolicMagnifyRadius(3);
+    qreal previous = parabolicScaleAtDistance(3, zoom, 0.0);
+
+    for (int i = 1; i <= 30; ++i) {
+        const qreal distance = i * (radius / 30.0);
+        const qreal value = parabolicScaleAtDistance(3, zoom, distance);
+
+        QVERIFY(value <= previous + 1e-12);
+        QCOMPARE(value, parabolicScaleAtDistance(3, zoom, -distance));
+        previous = value;
+    }
+}
+
+void ParabolicMathTest::cosineSlopeVanishesAtRadius()
+{
+    const qreal zoom = 1.5;
+    const qreal radius = parabolicMagnifyRadius(3);
+    const qreal nearEdge = parabolicScaleAtDistance(3, zoom, radius - 0.001);
+
+    // Zero slope at the radius: the last 0.1% of the range moves the scale by
+    // less than 0.1% of the total magnification, so items never pop in.
+    QVERIFY((nearEdge - 1.0) < (zoom - 1.0) * 0.001);
+}
+
+void ParabolicMathTest::hoveredItemIsNotPinnedAtItemEdges()
+{
+    // Pointer at the edge of the hovered item: that item is no longer pinned to
+    // factor.zoom, it follows the same falloff as its neighbours.
+    const qreal zoom = 1.5;
+    const qreal atCenter = parabolicScaleAtDistance(3, zoom, 0.0);
+    const qreal atEdge = parabolicScaleAtDistance(3, zoom, 0.5);
+
+    QVERIFY(atEdge < atCenter);
+    QVERIFY(atEdge > 1.0);
+}
+
+void ParabolicMathTest::neighbourScalesDecreaseOutwards()
+{
+    const qreal zoom = 1.5;
+    const int spread = 5;
+    const int steps = qCeil(parabolicMagnifyRadius(spread));
+
+    for (qreal percentage : {0.0, 0.25, 0.5, 0.75, 1.0}) {
+        qreal previous = parabolicScaleAtDistance(spread, zoom, 0.5 - percentage);
+        for (int i = 1; i <= steps; ++i) {
+            const qreal ring = parabolicScaleAtDistance(spread, zoom, i - 0.5 + percentage);
+            QVERIFY2(ring <= previous + 1e-12,
+                     qPrintable(QStringLiteral("ring %1 at %2").arg(i).arg(percentage)));
+            previous = ring;
+        }
+    }
+}
+
+void ParabolicMathTest::nearRestScalesSnapToOne()
+{
+    // Item code compares zoom strictly against 1 to decide whether it is
+    // zoomed, so a sub-pixel residual must collapse onto 1.
+    const qreal radius = parabolicMagnifyRadius(3);
+
+    QCOMPARE(parabolicScaleAtDistance(3, 2.0, radius * 0.999), 1.0);
+    QCOMPARE(parabolicScaleAtDistance(3, 2.0, radius), 1.0);
+    QVERIFY(parabolicScaleAtDistance(3, 2.0, radius * 0.5) > 1.01);
+}
+
+void ParabolicMathTest::springReachesNinetyPercentQuickly()
+{
+    // The dock has to feel attached to the pointer: 90% of the magnification
+    // must be there within a fifth of a second at 60 Hz.
+    constexpr qreal dt = 1.0 / 60.0;
+    const qreal target = 1.5;
+    SpringState state;
+
+    qreal time = 0.0;
+    qreal timeToNinety = -1.0;
+
+    for (int frame = 0; frame < 600; ++frame) {
+        if (integrateSpring(state, dt, target)) {
+            break;
+        }
+
+        time += dt;
+        if (timeToNinety < 0.0 && state.value >= 1.0 + 0.9 * (target - 1.0)) {
+            timeToNinety = time;
+        }
+    }
+
+    QVERIFY2(timeToNinety > 0.03 && timeToNinety < 0.20,
+             qPrintable(QStringLiteral("timeToNinety=%1").arg(timeToNinety)));
+}
+
+void ParabolicMathTest::springDoesNotOvershoot()
+{
+    // Slot widths are rounded to whole pixels, so a ringing tail would flip the
+    // rounding back and forth and show up as a 1 px shimmer on the dock edges.
+    constexpr qreal dt = 1.0 / 60.0;
+    const qreal target = 1.5;
+    SpringState state;
+
+    qreal peak = state.value;
+
+    for (int frame = 0; frame < 600; ++frame) {
+        if (integrateSpring(state, dt, target)) {
+            break;
+        }
+
+        peak = qMax(peak, state.value);
+    }
+
+    const qreal overshoot = (peak - target) / (target - 1.0);
+    QVERIFY2(overshoot < 0.01,
+             qPrintable(QStringLiteral("overshoot=%1").arg(overshoot)));
+    QCOMPARE(state.value, target);
+}
+
+void ParabolicMathTest::springStaysStableOnDroppedFrames()
+{
+    // A dropped frame hands the integrator the full 50 ms clamp. Without the
+    // fixed sub-stepping the stiff preset would oscillate and diverge there,
+    // which on screen means the icon flies off the dock.
+    SpringState state;
+    const qreal target = 1.5;
+
+    for (int frame = 0; frame < 40; ++frame) {
+        integrateSpring(state, 0.05, target);
+    }
+
+    QVERIFY(std::isfinite(state.value));
+    QVERIFY(state.value > 1.0 && state.value < 2.0);
+}
+
+void ParabolicMathTest::springSettlesExactlyOnTarget()
+{
+    constexpr qreal dt = 1.0 / 60.0;
+    SpringState state;
+    int frames = 0;
+
+    while (!integrateSpring(state, dt, 1.0) && frames < 600) {
+        ++frames;
+    }
+
+    QVERIFY(frames < 600);
+    QCOMPARE(state.value, 1.0);
+    QCOMPARE(state.velocity, 0.0);
 }
 
 void ParabolicMathTest::typicalDesktopTaskbarZoom()

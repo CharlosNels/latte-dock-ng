@@ -2067,15 +2067,15 @@ Item {
 
     //BEGIN animations
     //! Restore Zoom Animation
+    //! The zoom value is owned by the spring driver in ItemWrapper, so this
+    //! restore drives the spring target instead of the value.
     ParallelAnimation{
         id: _restoreAnimation
 
-        PropertyAnimation {
+        PropertyAction {
             target: wrapper
-            property: "zoomScale"
-            to: 1
-            duration: 3 * appletItem.animationTime
-            easing.type: Easing.InCubic
+            property: "zoomScaleTarget"
+            value: 1
         }
     }
 

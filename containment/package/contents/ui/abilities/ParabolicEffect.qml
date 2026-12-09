@@ -10,9 +10,10 @@ import org.kde.latte.core as LatteCore
 import "./privates" as Ability
 
 Ability.ParabolicEffectPrivate {
-    //! The dock keeps its resting length while an item is magnified: item slots
-    //! no longer grow (see ParabolicItem.fixedSlot), so the layout must not add
-    //! parabolic end spacers either or the background would stretch anyway.
+    //! The dock now lengthens with the wave (item slots grow, see
+    //! ParabolicItem.fixedSlot), and the containment background follows the row,
+    //! so the parabolic end spacers must stay inert: stretching them on top of
+    //! the growing slots would add the growth twice.
     readonly property bool slotsKeepSize: true
 
     isEnabled: factor.zoom>1 && !root.editMode
@@ -29,6 +30,13 @@ Ability.ParabolicEffectPrivate {
     factor.marginThicknessZoomInPercentage: settings ? settings.thicknessMarginInfluence : 1.0 //100%
     restoreZoomIsBlocked: restoreZoomIsBlockedFromApplet || layouts.contextMenuIsShown
     spread: settings ? settings.parabolicSpread : 3
+
+    //! Content length the containment has to hold while the wave runs, or -1
+    //! when it should simply follow its contents. The background keeps the
+    //! capsule at this length so the magnified row grows inside a fixed frame
+    //! instead of dragging both dock edges along on every spring frame.
+    readonly property real stretchedLength: (stretchProgress > 0.0005 && restingLength > 0)
+                                            ? restingLength + reserveLength * stretchProgress : -1
 
     currentParabolicItem: view ? view.parabolic.currentItem : null
 }

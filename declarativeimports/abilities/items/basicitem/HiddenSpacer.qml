@@ -60,9 +60,9 @@ Item{
             }
             const scaleLength = abilityItem.parabolicItem.isUpdatingOnlySpacers
                               ? abilityItem.abilities.metrics.iconSize : hiddenSpacer.maxSize;
-            //! Fixed-slot magnification never grows a slot. Adding the spacer
-            //! scale here would push every following delegate and reintroduce the
-            //! layout feedback that fixed slots are meant to remove.
+            //! Slot magnification grows the slot, so the spacer takes part in the
+            //! wave again: fixed slots used to report 0 here to avoid pushing
+            //! delegates behind a slot that never moved.
             const appliedScale = abilityItem.parabolicItem.fixedSlot ? 0 : Math.max(0, hiddenSpacer.nScale);
             return hiddenSpacer.settledSeparatorSpace + appliedScale * scaleLength;
         }

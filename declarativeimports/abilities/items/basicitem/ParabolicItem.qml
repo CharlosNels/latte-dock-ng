@@ -13,20 +13,22 @@ import org.kde.latte.core as LatteCore
 
 Item{
     id: parabolicItem
-    width: Math.round(abilityItem.isHorizontal ? length : thickness)
-    height: Math.round(abilityItem.isHorizontal ? thickness : length)
+    //! No pixel rounding on the slot: while the wave runs the slot grows
+    //! sub-pixel, and rounding it to whole pixels makes every icon jump 1 px at a
+    //! time as the row re-centres around it. At rest `length` already equals the
+    //! integral resting slot, so the resting geometry is unchanged.
+    width: abilityItem.isHorizontal ? length : thickness
+    height: abilityItem.isHorizontal ? thickness : length
 
-    //! Immersive magnification: the layout slot keeps its resting size and only
-    //! the drawn content grows. Latte's historic behavior scales the slot too,
-    //! which moves every following delegate; the pointer then stays still while
-    //! the magnified item slides under it, the parabolic wave is recomputed from
-    //! the new offset and the layout grows again. That feedback loop is visible
-    //! as left-side jitter (a growing item pushes only its right neighbours, so
-    //! only the items before the pointer can shift it) and as a dock whose
-    //! length breathes on every mouse move. Fixed slots keep the dock geometry
-    //! constant: the icon is centered on the slot and may overlap its
-    //! neighbours, as in macOS-style magnification.
-    readonly property bool fixedSlot: true
+    //! Immersive magnification: the layout slot grows with the icon, so the
+    //! neighbours are pushed aside and the dock lengthens exactly like the
+    //! macOS/win-vivid-bar fisheye (their LayoutEngine::CalculateXPositions
+    //! recomputes icon positions from the scaled widths). The wave itself is
+    //! sampled in *resting* slot coordinates (see ParabolicEventsArea), so a
+    //! growing slot can no longer drag its own peak: that feedback loop was why
+    //! slots used to be frozen, and freezing them made magnified icons overlap
+    //! instead of pushing their neighbours away.
+    readonly property bool fixedSlot: false
     readonly property real slotLength: abilityItem.abilities.metrics.totals.length
     readonly property real slotThickness: abilityItem.abilities.metrics.totals.thickness
                                           + abilityItem.abilities.metrics.margin.screenEdge
@@ -50,6 +52,25 @@ Item{
     property real zoom: 1.0
     property real zoomLength: 1.0
     property real zoomThickness: 1.0
+
+    //! Spring-driven magnification. The parabolic wave writes zoomTarget; the
+    //! driver below integrates zoom towards it with the shared symplectic
+    //! spring (abilities.parabolic.integrateSpring, the same model win-vivid-bar
+    //! uses for its icon scale) and stops as soon as the spring has settled.
+    //! Retargeting mid-flight keeps the current velocity instead of restarting
+    //! a fixed-duration easing curve, which is what made fast pointer movement
+    //! look stepped.
+    property real zoomTarget: 1.0
+    property var zoomSpring: ({ value: 1.0, velocity: 0.0 })
+    //! Mirror of zoomSpring.velocity: reading it off the JS object would not
+    //! notify the driver's running binding.
+    property real zoomVelocity: 0.0
+
+    //! True while the spring rests exactly on its target. Callers that used to
+    //! test `zoom === factor.zoom` to mean "not animating" must use this
+    //! instead: with the cosine falloff an item only reaches factor.zoom at the
+    //! pointer's center, and the value is mid-flight most of the time.
+    readonly property bool zoomSettled: zoomVelocity === 0 && zoom === zoomTarget
 
     property real scaleLength: hasZoomPerAxis ? zoomLength : zoom
     property real scaleThickness: hasZoomPerAxis ? zoomThickness : zoom
@@ -76,12 +97,39 @@ Item{
 
     readonly property string bothAxisZoomEvent: parabolicItem + "_zoom"
 
-    Behavior on zoom {
-        NumberAnimation{
-            duration: !abilityItem.abilities.parabolic.directRenderingEnabled
-                      ? 3 * abilityItem.animationTime : 0
-            easing.type: Easing.OutCubic
+    //! Frame-synced spring driver. Runs only while the value is off target or
+    //! still moving, so a dock at rest costs nothing.
+    //! Use frameTime, not smoothFrameTime: the smoothed variant is an EMA that
+    //! restarts at ~10% of the real frame duration every time the driver starts,
+    //! so the first ~20 frames of every gesture would integrate 2-10x too little
+    //! time and the zoom would visibly lag behind the pointer.
+    FrameAnimation {
+        id: zoomSpringDriver
+        running: parabolicItem.zoom !== parabolicItem.zoomTarget
+                 || parabolicItem.zoomVelocity !== 0
+        onTriggered: parabolicItem.stepZoom(zoomSpringDriver.frameTime)
+    }
+
+    function stepZoom(dt) {
+        var spring = parabolicItem.zoomSpring;
+
+        if (abilityItem.abilities.parabolic.integrateSpring(spring, dt, parabolicItem.zoomTarget)) {
+            parabolicItem.zoomVelocity = 0;
+            parabolicItem.zoom = parabolicItem.zoomTarget;
+        } else {
+            parabolicItem.zoomVelocity = spring.velocity;
+            parabolicItem.zoom = spring.value;
         }
+    }
+
+    //! Jump straight to a zoom value, bypassing the spring. Used by state
+    //! resets that must not animate (form factor changes, task handoffs).
+    function snapZoom(value) {
+        parabolicItem.zoomSpring.value = value;
+        parabolicItem.zoomSpring.velocity = 0;
+        parabolicItem.zoomTarget = value;
+        parabolicItem.zoomVelocity = 0;
+        parabolicItem.zoom = value;
     }
 
     Item{
@@ -111,11 +159,11 @@ Item{
         Connections {
             target: plasmoid
             function onFormFactorChanged() {
-                parabolicItem.zoom = 1.01;
+                parabolicItem.snapZoom(1.01);
                 parabolicItem.zoomLength = 1.01;
                 parabolicItem.zoomThickness = 1.01;
 
-                parabolicItem.zoom = 1;
+                parabolicItem.snapZoom(1);
                 parabolicItem.zoomLength = 1;
                 parabolicItem.zoomThickness = 1;
             }
@@ -252,7 +300,13 @@ Item{
     }
 
     onZoomChanged: {
-        if ((zoom === abilityItem.abilities.parabolic.factor.zoom) && !abilityItem.abilities.parabolic.directRenderingEnabled) {
+        //! "Direct rendering" means the wave is under way, so dependent
+        //! animations (hidden/edge spacers) may jump instead of easing. It used
+        //! to be armed by equality with factor.zoom, which the cosine falloff
+        //! almost never reaches now — arm it on the first elevated frame
+        //! instead, or those spacers fall back to a 3 * animationTime ease and
+        //! the dock length lags behind the pointer on every move.
+        if (zoom > 1.001 && !abilityItem.abilities.parabolic.directRenderingEnabled) {
             abilityItem.abilities.parabolic.setDirectRenderingEnabled(true);
         }
 

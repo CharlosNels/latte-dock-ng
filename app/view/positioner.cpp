@@ -501,6 +501,24 @@ void Positioner::syncGeometry()
 
     qCDebug(latteView) << "syncGeometry() called...";
 
+    //! Parabolic zoom changes View::maxLength on every frame. With only the
+    //! 150 ms throttle below, the dock would re-centre about seven times per
+    //! second: the icons grow smoothly while their container jumps, which reads
+    //! as a 1 px shimmer on both dock edges and as a dock trailing the pointer.
+    //! Requests arriving back to back mean the content is live-resizing, so
+    //! apply the geometry on the next event loop turn (queued, never re-entrant
+    //! inside the QML property update that asked for it).
+    const bool liveResize = m_lastGeometryRequest.isValid()
+                            && m_lastGeometryRequest.elapsed() < 80;
+    m_lastGeometryRequest.restart();
+
+    if (liveResize) {
+        if (!m_syncGeometryTimer.isActive()) {
+            m_syncGeometryTimer.start(0);
+        }
+        return;
+    }
+
     if (!m_syncGeometryTimer.isActive()) {
         m_syncGeometryTimer.start();
     }

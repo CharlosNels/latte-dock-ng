@@ -166,6 +166,7 @@ Item {
         }
 
         if ( !doubleCallAutomaticUpdateIconSize.running && !visibility.inRelocationHiding /*block too many calls and dont apply during relocatinon hiding*/
+                && !parabolic.waveIsActive /*the wave grows the row on purpose, that length must not shrink the icons*/
                 && (visibility.inNormalState && sizer.isActive) /*in normal and auto size active state*/
                 && (metrics.iconSize===metrics.maxIconSize || metrics.iconSize === sizer.iconSize) /*not during animations*/) {
 

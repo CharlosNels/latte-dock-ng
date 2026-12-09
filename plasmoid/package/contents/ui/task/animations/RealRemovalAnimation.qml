@@ -132,9 +132,11 @@ SequentialAnimation {
         duration: taskItem.isLauncherAnimationRunning && !taskItem.isSeparator ? 50 : 0
     }
 
+    //! The zoom value is owned by the item's spring driver, so the removal
+    //! sequence drives the spring target instead of the value.
     PropertyAnimation {
         target: taskItem.parabolicItem
-        property: "zoom"
+        property: "zoomTarget"
         to: 1
         duration: taskRealRemovalAnimation.enabledAnimation ? showWindowAnimation.speed : 0
         easing.type: Easing.InQuad

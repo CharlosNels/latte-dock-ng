@@ -14,6 +14,7 @@
 
 // Qt
 #include <QObject>
+#include <QElapsedTimer>
 #include <QMargins>
 #include <QPointer>
 #include <QScreen>
@@ -204,6 +205,10 @@ private:
     QTimer m_screenSyncTimer;
     QTimer m_syncGeometryTimer;
     QTimer m_validateGeometryTimer;
+    //! Timestamp of the last geometry request. Back to back requests mean the
+    //! dock content is live-resizing (parabolic zoom), which must bypass the
+    //! syncGeometry throttle; see Positioner::syncGeometry().
+    QElapsedTimer m_lastGeometryRequest;
 
     //!used for relocation properties group
     bool m_repositionFromViewSettingsWindow{false};

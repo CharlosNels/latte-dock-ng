@@ -25,6 +25,15 @@ Item{
     property int animationSpeed: LatteCore.WindowSystem.compositingActive ?
                                      (root.editMode ? 400 : animations.speedFactor.current * 1.62 * animations.duration.large) : 0
 
+    //! Slide timing. One quad curve at the full duration reads as constant
+    //! speed: it neither leaves the dock with any weight nor settles when it
+    //! arrives. Leaving now accelerates away (InCubic) and arriving overshoots
+    //! a few pixels and eases back (OutBack), so the dodge/auto-hide motion
+    //! feels physical instead of mechanical. Both stay proportional to the
+    //! user's duration setting and collapse to zero without compositing.
+    readonly property int slideHideDuration: Math.round(0.62 * animationSpeed)
+    readonly property int slideShowDuration: Math.round(0.85 * animationSpeed)
+
     property bool inClientSideScreenEdgeSliding: hideThickScreenGap
     property bool inNormalState: false  // computed imperatively below
     property bool inRelocationAnimation: latteView && latteView.positioner && latteView.positioner.inRelocationAnimation
@@ -457,8 +466,8 @@ Item{
                     }
                 }
             }
-            duration: manager.animationSpeed
-            easing.type: Easing.InQuad
+            duration: manager.slideHideDuration
+            easing.type: Easing.InCubic
         }
 
         ScriptAction{
@@ -519,8 +528,13 @@ Item{
             target: layoutsContainer
             property: root.isVertical ? "x" : "y"
             to: 0
-            duration: manager.animationSpeed
-            easing.type: Easing.OutQuad
+            duration: manager.slideShowDuration
+            //! Overshoot is always *inward*: the slide target is 0 on every
+            //! edge and the start position is outside the screen edge, so a few
+            //! pixels past 0 dips the dock into the screen and settles back
+            //! instead of jumping out of it.
+            easing.type: Easing.OutBack
+            easing.overshoot: 1.0
         }
 
         onStarted: {

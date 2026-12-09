@@ -512,9 +512,11 @@ Item {
                     }
                 }
 
+                //! The zoom value is owned by the item's spring driver, so the
+                //! drag transition drives the spring target instead of the value.
                 PropertyAnimation {
                     target: taskItem.parabolicItem
-                    property: "zoom"
+                    property: "zoomTarget"
                     to: 1
                     duration: taskItem.abilities.parabolic.factor.zoom === 1 ? 0 : (isDraggedTransition.speed*1.2)
                     easing.type: Easing.OutQuad

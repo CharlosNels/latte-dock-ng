@@ -245,7 +245,7 @@ AbilityItem.BasicItem {
 
     property bool canPublishGeometries: (isWindow || isStartup || isGroupParent) && visible && width>=taskItem.abilities.metrics.iconSize && height>=taskItem.abilities.metrics.iconSize
                                         && !taskItem.delayingRemove
-                                        && (taskItem.parabolicItem.zoom===1 || taskItem.parabolicItem.zoom===taskItem.abilities.parabolic.factor.zoom) //don't publish during zoom animation
+                                        && taskItem.parabolicItem.zoomSettled //don't publish during zoom animation
 
     property bool hoveredFromDragging: (mouseHandler.hoveredItem === taskItem) || (mouseHandler.ignoredItem === taskItem)
 
@@ -1034,7 +1034,7 @@ AbilityItem.BasicItem {
         if ((isWindow || isStartup || isLauncher) && !visible && launch === launcherUrl) {
             if (!taskItem.abilities.indicators.info.providesTaskLauncherAnimation) {
                 //! this is needed only from in-built launcher animation to restore zoom smoothly
-                taskItem.parabolicItem.zoom = 1;
+                taskItem.parabolicItem.zoomTarget = 1;
             }
             visible = true;
         }

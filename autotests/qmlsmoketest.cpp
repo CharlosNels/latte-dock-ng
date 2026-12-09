@@ -127,7 +127,7 @@ private Q_SLOTS:
     void typesTaskActionEnumCompleteness();
     void parabolicAreaMouseAreaStructuralGuardsPresent();
     void spacerRelaysZoomWithoutOwningHover();
-    void zoomRestoreDelegatedToBehaviorAnimation();
+    void zoomRestoreDelegatedToSpringDriver();
 };
 
 class ParabolicTargetStub : public QObject
@@ -4571,42 +4571,60 @@ Item {
     QVERIFY(!object->property("ownsHover").toBool());
 }
 
-void QmlSmokeTest::zoomRestoreDelegatedToBehaviorAnimation()
+void QmlSmokeTest::zoomRestoreDelegatedToSpringDriver()
 {
     // Commit baff151b7 reworked zoom recovery: instead of the old
     // onParabolicExited / onStopped guards that force zoom = 1 directly
     // (which caused jarring visual jumps and interrupted in-flight
-    // animations), the restore is now delegated to the Behavior on zoom
-    // inside ParabolicItem. Any code that needs to clear the zoom simply
-    // sets the target value (parabolicItem.zoom = 1) and BehaviorAnimation
-    // animates toward it smoothly when direct rendering is disabled.
+    // animations), the restore is delegated to an animator inside
+    // ParabolicItem. Any code that needs to clear the zoom only sets the
+    // target value and lets that animator drive the value.
     //
-    // Verify the new restore path end to end:
-    //   1. BasicItem.slotClearZoom — sets the zoom target, delegating the
-    //      actual restore animation to the Behavior below
-    //   2. ParabolicItem — "Behavior on zoom" + NumberAnimation is the real
-    //      animator that restores the zoom smoothly (3 * animationTime when
-    //      direct rendering is disabled, instant otherwise)
-    //   3. ParabolicEventsArea — onParabolicExited keeps the tooltip cleanup;
+    // The animator is now the shared symplectic spring
+    // (definition/ParabolicEffect.qml :: integrateSpring) driven per frame by a
+    // FrameAnimation, which replaced "Behavior on zoom + NumberAnimation".
+    //
+    // Verify the restore path end to end:
+    //   1. BasicItem.slotClearZoom — sets the spring target, never the value
+    //   2. ParabolicItem — owns zoomTarget/zoomSpring and the FrameAnimation
+    //      driver, and must not carry a second animator on zoom
+    //   3. definition/ParabolicEffect.qml — owns the integrator and the cosine
+    //      falloff
+    //   4. ParabolicEventsArea — onParabolicExited keeps the tooltip cleanup;
     //      the only zoom gating left is restoreZoomIsBlocked inside
     //      calculateParabolicScales (contextual blocking, not a restore guard)
-    //   4. LauncherAnimation.onStopped — must always re-enable direct
-    //      rendering; the Behavior reads directRenderingEnabled to decide
-    //      between animated and instant restore
+    //   5. LauncherAnimation.onStopped — must always re-enable direct
+    //      rendering for the consumers that still branch on it
     QFile basicItem(QStringLiteral(LATTE_SOURCE_DIR "/declarativeimports/abilities/items/BasicItem.qml"));
     QVERIFY(basicItem.open(QIODevice::ReadOnly | QIODevice::Text));
     const QString basicItemSource = QString::fromUtf8(basicItem.readAll());
 
     const int slotClearZoomPos = basicItemSource.indexOf(QStringLiteral("function slotClearZoom()"));
     QVERIFY(slotClearZoomPos >= 0);
-    QVERIFY(basicItemSource.mid(slotClearZoomPos).contains(QStringLiteral("parabolicItem.zoom = 1")));
+    QVERIFY(basicItemSource.mid(slotClearZoomPos).contains(QStringLiteral("parabolicItem.zoomTarget = 1")));
 
     QFile parabolicItem(QStringLiteral(LATTE_PARABOLIC_ITEM_QML));
     QVERIFY(parabolicItem.open(QIODevice::ReadOnly | QIODevice::Text));
     const QString parabolicItemSource = QString::fromUtf8(parabolicItem.readAll());
 
-    QVERIFY(parabolicItemSource.contains(QStringLiteral("Behavior on zoom")));
-    QVERIFY(parabolicItemSource.contains(QStringLiteral("NumberAnimation")));
+    QVERIFY(parabolicItemSource.contains(QStringLiteral("property real zoomTarget")));
+    QVERIFY(parabolicItemSource.contains(QStringLiteral("FrameAnimation")));
+    QVERIFY(parabolicItemSource.contains(QStringLiteral("stepZoom(")));
+    QVERIFY(parabolicItemSource.contains(QStringLiteral("integrateSpring(")));
+    // A second animator on the value would fight the spring every frame.
+    QVERIFY(!parabolicItemSource.contains(QStringLiteral("Behavior on zoom")));
+
+    QFile definition(QStringLiteral(LATTE_SOURCE_DIR "/declarativeimports/abilities/definition/ParabolicEffect.qml"));
+    QVERIFY(definition.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString definitionSource = QString::fromUtf8(definition.readAll());
+
+    //! The integrator takes optional stiffness/damping overrides: the
+    //! containment's reserved band is a 0..1 progress, so it cannot rely on the
+    //! "target is a zoom factor" preset switch inside.
+    QVERIFY(definitionSource.contains(
+                QStringLiteral("function integrateSpring(state, dt, target, stiffnessOverride, dampingOverride)")));
+    QVERIFY(definitionSource.contains(QStringLiteral("function scaleAtDistance(distanceInIcons)")));
+    QVERIFY(definitionSource.contains(QStringLiteral("Math.cos(Math.PI * distance / radius)")));
 
     QFile eventsArea(QStringLiteral(LATTE_PARABOLIC_EVENTS_AREA_QML));
     QVERIFY(eventsArea.open(QIODevice::ReadOnly | QIODevice::Text));
@@ -4623,7 +4641,7 @@ void QmlSmokeTest::zoomRestoreDelegatedToBehaviorAnimation()
     QVERIFY(launcherAnimationSource.contains(QStringLiteral("setDirectRenderingEnabled")));
 
     //! The old force-reset guards must not silently return: the restore is
-    //! delegated to the Behavior on zoom, not to exit-path zoom assignments.
+    //! delegated to the spring driver, not to exit-path zoom assignments.
     QVERIFY(!eventsAreaSource.contains(QStringLiteral("parabolicItem.zoom = 1")));
     QVERIFY(!launcherAnimationSource.contains(QStringLiteral("parabolicAreaContainsMouse")));
 }

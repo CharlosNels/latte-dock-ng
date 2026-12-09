@@ -161,16 +161,31 @@ Item {
         if (abilityItem.parabolicItem.zoom === 1 && (abilityItem.isFirstItemInContainer || abilityItem.isLastItemInContainer)) {
             //! first hover of first or last items in container
             //! this way we make sure that neighbour items will increase their zoom faster
-            var substep = length/4;
-            var center = length/2;
-            currentMousePosition = Math.min(Math.max(currentMousePosition, center-substep), center+substep);
+            var restStep = Math.max(1, parabolicItem.slotLength) / 4;
+            var restCenter = Math.max(1, parabolicItem.slotLength) / 2;
+            currentMousePosition = Math.min(Math.max(currentMousePosition, restCenter-restStep), restCenter+restStep);
+        }
+
+        //! The slot grows with the wave and the row keeps the item centered, so
+        //! its left edge has moved outwards by half the growth. Sample the
+        //! falloff in resting-slot coordinates: the target then depends only on
+        //! the pointer, never on how large the slot currently is. Without this
+        //! the growing slot drags its own peak and the wave oscillates.
+        var restLength = parabolicItem.slotLength;
+        if (restLength > 0 && length > 0) {
+            currentMousePosition -= (length - restLength) / 2;
+        } else {
+            restLength = length;
         }
 
         //use the new parabolic ability in order to handle all parabolic effect messages
-        var scales = abilityItem.abilities.parabolic.applyParabolicEffect(effectiveIndex, currentMousePosition, length);
+        var scales = abilityItem.abilities.parabolic.applyParabolicEffect(effectiveIndex, currentMousePosition, restLength);
 
         if (!parabolicItem.isUpdatingOnlySpacers) {
-            abilityItem.parabolicItem.zoom = abilityItem.abilities.parabolic.factor.zoom;
+            //! The hovered item is no longer pinned to the maximum zoom: the
+            //! cosine peak follows the pointer, so an item reaches factor.zoom
+            //! only while the cursor sits on its center.
+            abilityItem.parabolicItem.zoomTarget = scales.selfScale;
         } else {
             var subSpacerScale = (abilityItem.abilities.parabolic.factor.zoom-1)/2;
 
@@ -187,7 +202,7 @@ Item {
                 hiddenSpacerLeft.nScale = subSpacerScale;
                 hiddenSpacerRight.nScale = subSpacerScale;
             } else {
-                abilityItem.parabolicItem.zoom = Math.max(1, nScale);
+                abilityItem.parabolicItem.zoomTarget = Math.max(1, nScale);
             }
         }
     }

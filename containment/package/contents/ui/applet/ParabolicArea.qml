@@ -143,20 +143,22 @@ Item {
         }
 
         if (isParabolicEnabled) {
-            if( ((wrapper.zoomScale === 1 || wrapper.zoomScale === appletItem.parabolic.factor.zoom) && !parabolic.directRenderingEnabled) || parabolic.directRenderingEnabled) {
-                if (root.isHorizontal){
-                    var step = Math.abs(appletItem.layouts.currentSpot-mouseX);
-                    if (step >= appletItem.animations.hoverPixelSensitivity){
-                        appletItem.layouts.currentSpot = Math.round(mouseX);
-                        calculateParabolicScales(mouseX);
-                    }
+            //! No rest/full-zoom gate: with the cosine falloff the hovered applet
+            //! is only at factor.zoom exactly at its center, and the spring keeps
+            //! zoomScale mid-flight, so gating on those states would freeze the
+            //! wave. The pixel-sensitivity check below still limits the work.
+            if (root.isHorizontal){
+                var step = Math.abs(appletItem.layouts.currentSpot-mouseX);
+                if (step >= appletItem.animations.hoverPixelSensitivity){
+                    appletItem.layouts.currentSpot = Math.round(mouseX);
+                    calculateParabolicScales(mouseX);
                 }
-                else{
-                    var step = Math.abs(appletItem.layouts.currentSpot-mouseY);
-                    if (step >= appletItem.animations.hoverPixelSensitivity){
-                        appletItem.layouts.currentSpot = Math.round(mouseY);
-                        calculateParabolicScales(mouseY);
-                    }
+            }
+            else{
+                var step = Math.abs(appletItem.layouts.currentSpot-mouseY);
+                if (step >= appletItem.animations.hoverPixelSensitivity){
+                    appletItem.layouts.currentSpot = Math.round(mouseY);
+                    calculateParabolicScales(mouseY);
                 }
             }
         }
@@ -197,7 +199,9 @@ Item {
 
         //use the new parabolic effect manager in order to handle all parabolic effect messages
         var scales = parabolic.applyParabolicEffect(index, currentMousePosition, length);
-        wrapper.zoomScale = parabolic.factor.zoom;
+        //! The hovered applet is no longer pinned to the maximum zoom: the cosine
+        //! peak follows the pointer, so it reaches factor.zoom only at its center.
+        wrapper.zoomScaleTarget = scales.selfScale;
     } //scale
 
 
@@ -207,7 +211,7 @@ Item {
                     && applet
                     && (appletItem.status !== PlasmaCore.Types.HiddenStatus || appletItem.keepVisibleOnHiddenStatus)
                     && !appletItem.appletZoomIsLocked) {
-                wrapper.zoomScale = Math.max(1, nScale);
+                wrapper.zoomScaleTarget = Math.max(1, nScale);
             }
         }
     }

@@ -152,14 +152,32 @@ BackgroundProperties{
                 return root.maxLength;
             }
 
-            return Math.max(totals.paddingsLength, modernContentLength + totals.paddingsLength);
+            return Math.max(totals.paddingsLength, heldContentLength(modernContentLength) + totals.paddingsLength);
         }
 
         if (visualAlignment === LatteCore.types.Justify) {
             return root.maxLength;
         }
 
-        return Math.max(root.minLength, layoutsContainerItem.mainLayout.length + totals.paddingsLength);
+        return Math.max(root.minLength, heldContentLength(layoutsContainerItem.mainLayout.length) + totals.paddingsLength);
+    }
+
+    //! macOS-style fixed-length wave. While the magnification runs the capsule
+    //! keeps the resting length plus the band reserved for it, so its edges stay
+    //! put instead of following every spring frame; the icons simply grow inside
+    //! the frame. Released as soon as the pointer leaves the dock, where the
+    //! dock shrinks back to its resting length through a single animation.
+    function heldContentLength(liveContentLength) {
+        const held = root.parabolic ? root.parabolic.stretchedLength : -1;
+
+        if (!(held > 0)) {
+            return liveContentLength;
+        }
+
+        //! Only reached when the contents outgrow the reserved band, e.g. a task
+        //! appeared while the pointer was still on the dock. Never let the icons
+        //! draw outside the capsule.
+        return Math.max(held, liveContentLength);
     }
 
     thickness: Math.min(metrics.totals.thickness, background.totals.visualThickness)

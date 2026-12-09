@@ -321,6 +321,7 @@ private Q_SLOTS:
     void visibilityManagerSlotMustBeHideGuardsMouseAndBlockHiding();
     void visibilityManagerUpdateMaskAreaClampingPreventsNegativeBounds();
     void visibilityManagerSlidingOutAnimationInitGatesInStartup();
+    void visibilityManagerSlidesWithPhysicalCurves();
     // Positioner boundary checks
     void positionerStartupPaintOffScreenAtNegative9999();
     void positionerSyncGeometrySuppressedDuringSlideAnimation();
@@ -438,6 +439,7 @@ private Q_SLOTS:
 
     // Modern dock glass material
     void modernGlassMaterialShipsACompiledShaderForEverySource();
+    void backgroundLengthHeldDuringParabolicWave();
 };
 
 void SourceContractTest::visibilityManagerBlockerWrappersDelegateTransitions()
@@ -3395,15 +3397,42 @@ void SourceContractTest::restoreZoomTimerGracePeriodPreventsBoundaryBlip()
     const int timerId = src.indexOf(QStringLiteral("id: restoreZoomTimer"));
     QVERIFY(timerId >= 0);
 
-    const int interval = src.indexOf(QStringLiteral("interval: 150"), timerId);
+    const QRegularExpression intervalExpression(QStringLiteral("interval:\\s*(\\d+)"));
+    const auto intervalMatch = intervalExpression.match(src, timerId);
+    QVERIFY(intervalMatch.hasMatch());
+
+    // The grace period must also outlast View::Parabolic's 150 ms switch lock:
+    // while sweeping horizontally the current item is nullified and its real
+    // owner cannot re-enter until that lock expires. A shorter timer would fire
+    // first, clear every target back to rest and let the next move event grow
+    // them again, which reads as the dock width shaking on every sweep.
+    const int gracePeriod = intervalMatch.captured(1).toInt();
+    QVERIFY2(gracePeriod >= 250, qPrintable(QStringLiteral("gracePeriod=%1").arg(gracePeriod)));
+
+    const int interval = intervalMatch.capturedStart();
     QVERIFY(interval > timerId);
 
-    // The clear must still be skipped while a current parabolic item exists,
-    // so the grace period only delays the actual sglClearZoom() broadcast.
+    // The clear must still be skipped while a current parabolic item exists, so
+    // the grace period only delays the actual sglClearZoom() broadcast. The body
+    // lives in restoreZoomToRest() because the pointer leaving the dock now
+    // restores immediately instead of waiting out the grace period.
     const int trigger = src.indexOf(QStringLiteral("onTriggered:"), timerId);
     QVERIFY(trigger > interval);
-    QVERIFY(src.indexOf(QStringLiteral("currentParabolicItem"), trigger) > trigger);
-    QVERIFY(src.indexOf(QStringLiteral("sglClearZoom()"), trigger) > trigger);
+
+    const int restoreFn = src.indexOf(QStringLiteral("function restoreZoomToRest()"));
+    QVERIFY(restoreFn > 0);
+    QVERIFY(src.indexOf(QStringLiteral("currentParabolicItem"), restoreFn) > restoreFn);
+    QVERIFY(src.indexOf(QStringLiteral("sglClearZoom()"), restoreFn) > restoreFn);
+
+    //! Leaving the dock must not wait: startRestoreZoomTimer() restores at once
+    //! when the pointer is outside, and only arms the timer while it is inside.
+    const int startFn = src.indexOf(QStringLiteral("function startRestoreZoomTimer()"));
+    QVERIFY(startFn > 0);
+    const int outsideBranch = src.indexOf(QStringLiteral("if (!pointerIsInsideDock)"), startFn);
+    QVERIFY(outsideBranch > startFn);
+    QVERIFY(src.indexOf(QStringLiteral("restoreZoomToRest();"), outsideBranch) > outsideBranch);
+    //! The timer itself must still be armed on the inside path.
+    QVERIFY(src.indexOf(QStringLiteral("restoreZoomTimer.start();"), outsideBranch) > outsideBranch);
 }
 
 void SourceContractTest::myViewClientIntPropertiesUseSafeIntGuardAgainstUndefined()
@@ -4057,6 +4086,35 @@ void SourceContractTest::visibilityManagerSlidingOutAnimationInitGatesInStartup(
     // inRelocationAnimation, inStartup, or !blockHiding is true.
     QVERIFY(src.contains(QStringLiteral("function init()")));
     QVERIFY(src.contains(QStringLiteral("inRelocationAnimation || root.inStartup")));
+}
+
+void SourceContractTest::visibilityManagerSlidesWithPhysicalCurves()
+{
+    // Both the auto-hide slide and the "avoid active windows" dodge move the
+    // same layoutsContainer position. A single quad curve at the full duration
+    // reads as constant speed: nothing has weight leaving, nothing settles
+    // arriving. Leaving accelerates away, arriving overshoots inward and eases
+    // back; both durations stay proportional to the user's duration setting.
+    QFile f(QStringLiteral(LATTE_SOURCE_DIR "/containment/package/contents/ui/VisibilityManager.qml"));
+    QVERIFY(f.open(QFile::ReadOnly));
+    const QString src = QString::fromUtf8(f.readAll());
+
+    QVERIFY(src.contains(QStringLiteral("readonly property int slideHideDuration")));
+    QVERIFY(src.contains(QStringLiteral("readonly property int slideShowDuration")));
+
+    const int outAnim = src.indexOf(QStringLiteral("id: slidingAnimationAutoHiddenOut"));
+    const int inAnim = src.indexOf(QStringLiteral("id: slidingAnimationAutoHiddenIn"));
+    QVERIFY(outAnim > 0 && inAnim > outAnim);
+
+    // Hiding: accelerating curve, never a symmetric/linear one.
+    QVERIFY(src.indexOf(QStringLiteral("Easing.InCubic"), outAnim) > outAnim);
+    // Showing: an inward overshoot, so the dock dips into the screen and settles.
+    QVERIFY(src.indexOf(QStringLiteral("Easing.OutBack"), inAnim) > inAnim);
+    QVERIFY(src.indexOf(QStringLiteral("easing.overshoot"), inAnim) > inAnim);
+
+    // No hardcoded absolute durations may replace the user's setting scaling.
+    QVERIFY(!src.contains(QStringLiteral("Easing.InQuad")));
+    QVERIFY(!src.contains(QStringLiteral("Easing.OutQuad")));
 }
 
 // ------------------------------------------------------------------------
@@ -6829,4 +6887,82 @@ void SourceContractTest::modernGlassMaterialShipsACompiledShaderForEverySource()
     }
 
     QCOMPARE(qmlUniforms, shaderUniforms);
+}
+
+void SourceContractTest::backgroundLengthHeldDuringParabolicWave()
+{
+    // The containment must not resize while the pointer sweeps the dock. Both
+    // capsule edges are quantised to whole pixels, so a length that follows the
+    // wave frame by frame reads as a 1 px shimmer on either side, and the row
+    // (which is centred against the capsule) trembles with it.
+    //
+    // Contract:
+    //   1. ParabolicEffectPrivate latches the resting content length only while
+    //      the dock is at rest, and reserves exactly one cosine falloff worth of
+    //      space for the magnification.
+    //   2. It exposes that reserved length as `stretchedLength` while the wave is
+    //      active, and -1 at rest so the background simply follows its contents.
+    //   3. MultiLayered's `length` must route every content term through
+    //      `heldContentLength()`, never use the live content length directly.
+    QFile parabolicPrivate(QStringLiteral(LATTE_SOURCE_DIR
+                                          "/containment/package/contents/ui/abilities/privates/ParabolicEffectPrivate.qml"));
+    QVERIFY(parabolicPrivate.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString parabolicSource = QString::fromUtf8(parabolicPrivate.readAll());
+
+    QVERIFY(parabolicSource.contains(QStringLiteral("readonly property bool waveIsActive")));
+    QVERIFY(parabolicSource.contains(QStringLiteral("readonly property real reserveLength")));
+    //! The reserve is one cosine falloff: (zoom - 1) * magnifyRadius icon slots.
+    QVERIFY(parabolicSource.contains(QStringLiteral("(factor.zoom - 1) * magnifyRadius")));
+
+    const int restingBinding = parabolicSource.indexOf(QStringLiteral("property: \"restingLength\""));
+    QVERIFY(restingBinding >= 0);
+    //! Latching only at rest is the whole point: folding the wave's own growth
+    //! back into the reference is what reintroduces the shimmer — and latching
+    //! it one frame after the wave cleared is what made the capsule jump
+    //! outward before shrinking.
+    QVERIFY(parabolicSource.contains(QStringLiteral("parabolic.canRefreshRestingLength")));
+
+    //! The reserve follows the *icons'* spring, not a fixed easing: a 180 ms
+    //! curve either closes the capsule around icons that are still large or
+    //! stays wide after they are back. Both read as a stutter.
+    QVERIFY(parabolicSource.contains(QStringLiteral("FrameAnimation")));
+    QVERIFY(parabolicSource.contains(QStringLiteral("parabolic.integrateSpring(spring, dt, parabolic.stretchTarget")));
+    QVERIFY(!parabolicSource.contains(QStringLiteral("Behavior on stretchApplied")));
+
+    //! Leaving the dock must restore at once; only the icon-to-icon gap keeps
+    //! the grace timer.
+    QVERIFY(parabolicSource.contains(QStringLiteral("function restoreZoomToRest()")));
+    QVERIFY(parabolicSource.contains(QStringLiteral("if (!pointerIsInsideDock)")));
+    QVERIFY(!parabolicSource.contains(QStringLiteral("stretchReleaseTimer")));
+
+    QFile parabolicAbility(QStringLiteral(LATTE_SOURCE_DIR
+                                          "/containment/package/contents/ui/abilities/ParabolicEffect.qml"));
+    QVERIFY(parabolicAbility.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString abilitySource = QString::fromUtf8(parabolicAbility.readAll());
+    QVERIFY(abilitySource.contains(QStringLiteral("readonly property real stretchedLength")));
+    QVERIFY(abilitySource.contains(QStringLiteral("restingLength + reserveLength * stretchProgress")));
+    //! -1 is the "no lock" sentinel the background tests for.
+    QVERIFY(abilitySource.contains(QStringLiteral(": -1")));
+
+    QFile background(QStringLiteral(LATTE_SOURCE_DIR
+                                    "/containment/package/contents/ui/background/MultiLayered.qml"));
+    QVERIFY(background.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString backgroundSource = QString::fromUtf8(background.readAll());
+
+    QVERIFY(backgroundSource.contains(QStringLiteral("function heldContentLength(liveContentLength)")));
+    //! Both the modern and the theme background paths must hold the length.
+    QVERIFY(backgroundSource.contains(QStringLiteral("heldContentLength(modernContentLength)")));
+    QVERIFY(backgroundSource.contains(QStringLiteral(
+            "heldContentLength(layoutsContainerItem.mainLayout.length)")));
+    //! The unheld forms must not survive anywhere in the background length.
+    QVERIFY(!backgroundSource.contains(QStringLiteral("modernContentLength + totals.paddingsLength);")));
+    QVERIFY(!backgroundSource.contains(QStringLiteral(
+            "layoutsContainerItem.mainLayout.length + totals.paddingsLength);")));
+
+    //! Sizing the icons from a row that the wave intentionally grew would fight
+    //! the wave (icon size pumping on every sweep).
+    QFile autoSize(QStringLiteral(LATTE_SOURCE_DIR
+                                  "/containment/package/contents/ui/abilities/AutoSize.qml"));
+    QVERIFY(autoSize.open(QIODevice::ReadOnly | QIODevice::Text));
+    QVERIFY(QString::fromUtf8(autoSize.readAll()).contains(QStringLiteral("!parabolic.waveIsActive")));
 }

@@ -169,6 +169,10 @@ View::View(Plasma::Corona *corona, QScreen *targetScreen)
 
     setFlags(flags);
 
+    //! Declares the dock capsule to the KWin Glass effect. The object owns no
+    //! visual state until QML assigns a target and enables it.
+    m_surfaceShape = new SurfaceShape(this);
+
     // Pin color scheme before screen assignment
     updateSystemColorScheme(false);
 
@@ -349,6 +353,12 @@ View::~View()
 
     if (m_appletConfigView) {
         delete m_appletConfigView;
+    }
+
+    //! Drop the compositor shape before the window surface goes away.
+    if (m_surfaceShape) {
+        delete m_surfaceShape;
+        m_surfaceShape = nullptr;
     }
 
     //needs to be deleted before Effects because it catches some of its signals
@@ -1814,6 +1824,11 @@ ViewPart::VisibilityManager *View::visibility() const
 ViewPart::WindowsTracker *View::windowsTracker() const
 {
     return m_windowsTracker;
+}
+
+SurfaceShape *View::surfaceShape() const
+{
+    return m_surfaceShape;
 }
 
 Latte::Interfaces *View::interfacesGraphicObj() const

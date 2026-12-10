@@ -77,6 +77,14 @@ ecm_add_qtwayland_client_protocol(latte_generated_SRCS
     BASENAME kde-output-order-v1
 )
 
+# KWin Glass declarative shape. The compositor advertises it only while the
+# glass effect is enabled; the dock falls back to its own panel painting when
+# the global is absent.
+ecm_add_qtwayland_client_protocol(latte_generated_SRCS
+    PROTOCOL ${CMAKE_CURRENT_SOURCE_DIR}/protocols/kos-surface-shape-v1.xml
+    BASENAME kos-surface-shape-v1
+)
+
 target_sources(latte-dock-ng PRIVATE ${latte_generated_SRCS})
 qt_add_resources(latte-dock-ng "paneltracker" PREFIX "/latte" FILES wm/plasmapaneltracker.js)
 add_executable(latte-dock-ng-add-launcher launcherhelper.cpp)
@@ -108,9 +116,13 @@ endif()
 
 include(FakeTarget.cmake)
 
+# QQuickWindow's Wayland native interface lives in Qt Gui private headers.
+find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
+
 target_link_libraries(latte-dock-ng
     latteLogging
     Qt6::DBus
+    Qt6::GuiPrivate
     Qt6::Widgets
     Qt6::Quick
     Qt6::Qml

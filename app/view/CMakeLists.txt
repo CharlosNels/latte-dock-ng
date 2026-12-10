@@ -6,6 +6,7 @@ target_sources(latte-dock-ng PRIVATE
     panelshadows.cpp
     parabolic.cpp
     positioner.cpp
+    surfaceshape.cpp
     tasksmodel.cpp
     view.cpp
     originalview.cpp

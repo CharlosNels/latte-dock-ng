@@ -23,11 +23,26 @@ BackgroundProperties{
     readonly property alias panelBackgroundSvg: solidBackground
     readonly property bool modernDockStyle: root.roundedBackgroundEnabled
 
-    //! macOS-style frosted slab tint and outline for the Modern glass material.
-    //! Neutral cool white so the blurred wallpaper keeps supplying the colour
-    //! while the slab itself stays bright on every scheme.
-    readonly property color glassFillColor: Qt.rgba(0.94, 0.95, 0.97, 1.0)
-    readonly property color glassBorderColor: Qt.rgba(1.0, 1.0, 1.0, 0.55)
+    //! Compositor glass. KWin's Glass effect draws the blurred backdrop,
+    //! refraction and rim underneath this window; the capsule itself then
+    //! paints no fill, only its shadow. Without the effect (or outside the
+    //! Modern dock style) the panel keeps its normal painting.
+    readonly property bool glassShapeAvailable: !!(latteView && latteView.surfaceShape
+        && latteView.surfaceShape.available)
+    readonly property bool glassShapeActive: !!(latteView && latteView.surfaceShape
+        && latteView.surfaceShape.active)
+    readonly property bool glassActive: modernDockStyle && glassShapeAvailable && glassShapeActive
+        && overlayedBackground.width > 8 && overlayedBackground.height > 8
+    //! Material tuning for the KWin glass. Liquid glass keeps the backdrop
+    //! mostly clear so the rim refraction and edge light stay visible; the
+    //! dark scrim only closes the surface over bright wallpaper.
+    readonly property real glassBlurSigma: 0
+    readonly property color glassTintColor: Qt.rgba(0.96, 0.97, 1.0, 1.0)
+    readonly property real glassTintOpacity: 0.0
+    readonly property real glassScrimCap: 0.10
+    readonly property real glassScrimDecay: 0.45
+    readonly property int glassScrimTint: 0
+
     readonly property int visualAlignment: latteView && latteView.alignment !== LatteCore.types.NoneAlignment ? latteView.alignment : myView.alignment
 
     //! Layer 0: Multi-Layer container in order to provide a consistent final element that acts
@@ -585,7 +600,8 @@ BackgroundProperties{
                                                && (solidBackground.opacity === 0 || !solidBackground.paintInstantly)
         readonly property bool coloredView: colorizerManager.mustBeShown && colorizerManager.applyTheme !== Kirigami.Theme
 
-        backgroundOpacity: {
+        //! Original panel fill opacity, kept intact for the non-glass path.
+        readonly property real paintedOpacity: {
             if (busyBackground && !forceSolidness) {
                 return root.myView.backgroundStoredOpacity;
             }
@@ -597,12 +613,9 @@ BackgroundProperties{
             return 0;
         }
 
-        //! Modern glass slabs are frosted against a light neutral tint, the way
-        //! the macOS dock reads. Taking the colour from the theme turns the slab
-        //! into the theme's own fill - on dark schemes that is a dark smear over
-        //! the blurred wallpaper instead of a glass surface.
-        backgroundColor: barLine.modernDockStyle ? glassFillColor
-                                                 : colorizerManager.backgroundColor
+        backgroundOpacity: barLine.glassActive ? 0 : paintedOpacity
+
+        backgroundColor: barLine.glassActive ? "transparent" : colorizerManager.backgroundColor
         shadowColor: barLine.modernDockStyle ? Qt.rgba(0, 0, 0, 0.35) : barLine.customShadowColor
         shadowSize: {
             if (barLine.modernDockStyle) {
@@ -616,17 +629,12 @@ BackgroundProperties{
             }
             return barLine.customShadowIsEnabled ? barLine.customShadow : 0;
         }
-        borderWidth: barLine.modernDockStyle ? 1 : 0
-        borderColor: barLine.modernDockStyle
-                     ? glassBorderColor
-                     : Qt.rgba(colorizerManager.outlineColor.r, colorizerManager.outlineColor.g, colorizerManager.outlineColor.b, 0.55)
-
-        //! Modern dock: the slab gets its depth from the compositor blur plus the
-        //! GlassMaterial glow, silhouette lens and brightness bias. Classic mode
-        //! keeps the theme-provided panel painting untouched.
-        glass: barLine.modernDockStyle
-        //! A bottom dock is lit from above; a top dock sees the light from below.
-        glassLightFromTop: plasmoid.location !== PlasmaCore.Types.TopEdge
+        borderWidth: barLine.glassActive ? 0 : (barLine.modernDockStyle ? 1 : 0)
+        borderColor: barLine.glassActive
+                     ? "transparent"
+                     : (barLine.modernDockStyle
+                        ? Qt.rgba(colorizerManager.outlineColor.r, colorizerManager.outlineColor.g, colorizerManager.outlineColor.b, 0.55)
+                        : "transparent")
 
         roundness: {
             if (barLine.customRadiusIsEnabled) {
@@ -661,16 +669,118 @@ BackgroundProperties{
         }
     }
 
+    //! Publish the capsule to the compositor. Geometry itself is driven by the
+    //! target item's signals in C++, so the shape follows the fish-eye and
+    //! auto-hide animation without a QML write per frame.
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "target"
+        value: overlayedBackground
+        when: barLine.glassShapeAvailable
+    }
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "enabled"
+        value: barLine.glassActive && overlayedBackground.visible
+        when: barLine.glassShapeAvailable
+    }
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "radius"
+        value: Math.min(overlayedBackground.roundness,
+                        Math.min(overlayedBackground.width, overlayedBackground.height) / 2)
+        when: barLine.glassShapeAvailable
+    }
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "exponent"
+        value: 2.0
+        when: barLine.glassShapeAvailable
+    }
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "effectType"
+        value: 0 // Liquid
+        when: barLine.glassShapeAvailable
+    }
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "material"
+        value: 1 // Regular
+        when: barLine.glassShapeAvailable
+    }
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "tintMode"
+        value: 0 // NoTint
+        when: barLine.glassShapeAvailable
+    }
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "tintColor"
+        value: barLine.glassTintColor
+        when: barLine.glassShapeAvailable
+    }
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "tintOpacity"
+        value: barLine.glassTintOpacity
+        when: barLine.glassShapeAvailable
+    }
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "materialOpacity"
+        value: 1.0
+        when: barLine.glassShapeAvailable
+    }
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "scrimEnabled"
+        value: barLine.glassActive
+        when: barLine.glassShapeAvailable
+    }
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "scrimTint"
+        value: barLine.glassScrimTint
+        when: barLine.glassShapeAvailable
+    }
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "scrimCap"
+        value: barLine.glassScrimCap
+        when: barLine.glassShapeAvailable
+    }
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "scrimDecay"
+        value: barLine.glassScrimDecay
+        when: barLine.glassShapeAvailable
+    }
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "blurSigma"
+        value: barLine.glassBlurSigma
+        when: barLine.glassShapeAvailable
+    }
+    Binding {
+        target: barLine.glassShapeAvailable ? latteView.surfaceShape : null
+        property: "pointerEffects"
+        value: 0x7
+        when: barLine.glassShapeAvailable
+    }
+
     //! Layer 5: Plasma theme design does not provide a way to draw background outline on demand. This layer
     //!          solves this by providing a custom background layer that only draws an outline on top of all
     //!          previous layers
     Loader{
         anchors.fill: solidBackground
-        active: root.panelOutline && !(root.hasExpandedApplet && root.plasmaBackgroundForPopups)
+        //! The compositor glass owns the silhouette; a client outline would
+        //! drift from the refracted rim and double the edge.
+        active: !barLine.glassActive && root.panelOutline && !(root.hasExpandedApplet && root.plasmaBackgroundForPopups)
         sourceComponent: Colorizer.CustomBackground{
             backgroundColor: "transparent"
-            borderColor: barLine.modernDockStyle ? glassBorderColor
-                                                 : colorizerManager.outlineColor
+            borderColor: colorizerManager.outlineColor
             borderWidth: themeExtended ? themeExtended.outlineWidth : 1
             roundness: overlayedBackground.roundness
         }

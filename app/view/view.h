@@ -14,6 +14,7 @@
 #include "effects.h"
 #include "parabolic.h"
 #include "positioner.h"
+#include "surfaceshape.h"
 #include "eventssink.h"
 #include "visibilitymanager.h"
 #include "indicator/indicator.h"
@@ -121,6 +122,11 @@ class View : public PlasmaQuick::ContainmentView
     Q_PROPERTY(Latte::ViewPart::EventsSink *sink READ sink NOTIFY sinkChanged)
     Q_PROPERTY(Latte::ViewPart::VisibilityManager *visibility READ visibility NOTIFY visibilityChanged FINAL)
     Q_PROPERTY(Latte::ViewPart::WindowsTracker *windowsTracker READ windowsTracker NOTIFY windowsTrackerChanged)
+
+    //! Compositor glass declaration for the dock capsule. The dock panel stays
+    //! transparent while this shape is active; KWin paints the backdrop,
+    //! refraction and rim underneath the window.
+    Q_PROPERTY(Latte::SurfaceShape *surfaceShape READ surfaceShape CONSTANT)
 
     Q_PROPERTY(Latte::Interfaces *interfacesGraphicObj READ interfacesGraphicObj WRITE setInterfacesGraphicObj NOTIFY interfacesGraphicObjChanged)
 
@@ -244,6 +250,7 @@ public:
     ViewPart::EventsSink *sink() const;
     ViewPart::VisibilityManager *visibility() const;
     ViewPart::WindowsTracker *windowsTracker() const;
+    SurfaceShape *surfaceShape() const;
 
     Latte::Interfaces *interfacesGraphicObj() const;
     void setInterfacesGraphicObj(Latte::Interfaces *ifaces);
@@ -480,6 +487,7 @@ private:
     QPointer<ViewPart::EventsSink> m_sink;
     QPointer<ViewPart::VisibilityManager> m_visibility;
     QPointer<ViewPart::WindowsTracker> m_windowsTracker;
+    SurfaceShape *m_surfaceShape{nullptr};
 
     QPointer<Latte::Interfaces> m_interfacesGraphicObj;
 

@@ -27,6 +27,18 @@ Grid {
     property int beginIndex: 0
     property int offset: 0
 
+    //! True while the pointer is over the item row itself, gaps and separators
+    //! included. The parabolic restore uses this to tell an icon-to-icon
+    //! crossing from leaving the row into the capsule's end padding: crossing
+    //! keeps the grace period, the padding restores at once. A handler is used
+    //! instead of a MouseArea because it observes hover without grabbing it
+    //! from the applets underneath.
+    readonly property bool rowContainsMouse: rowHover.hovered
+
+    HoverHandler {
+        id: rowHover
+    }
+
     //////////////////////////BEGIN states
     //user set Panel Positions
     // 0-Center, 1-Left, 2-Right, 3-Top, 4-Bottom

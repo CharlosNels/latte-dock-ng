@@ -3423,13 +3423,28 @@ void SourceContractTest::restoreZoomTimerGracePeriodPreventsBoundaryBlip()
 
     //! Leaving the dock must not wait: startRestoreZoomTimer() restores at once
     //! when the pointer is outside, and only arms the timer while it is inside.
+    //! The same applies when the pointer is inside the dock but outside the item
+    //! row (the capsule's end padding), which used to freeze the icons for the
+    //! whole grace period while nothing could feed the wave there.
     const int startFn = src.indexOf(QStringLiteral("function startRestoreZoomTimer()"));
     QVERIFY(startFn > 0);
-    const int outsideBranch = src.indexOf(QStringLiteral("if (!pointerIsInsideDock)"), startFn);
+    const int outsideBranch = src.indexOf(QStringLiteral("if (!pointerIsInsideDock || !pointerOverItems)"), startFn);
     QVERIFY(outsideBranch > startFn);
     QVERIFY(src.indexOf(QStringLiteral("restoreZoomToRest();"), outsideBranch) > outsideBranch);
     //! The timer itself must still be armed on the inside path.
     QVERIFY(src.indexOf(QStringLiteral("restoreZoomTimer.start();"), outsideBranch) > outsideBranch);
+
+    //! The row check must come from a hover handler on the applet layouts, not
+    //! from a guess based on the full view rectangle.
+    QVERIFY(src.contains(QStringLiteral("readonly property bool pointerOverItems")));
+    QVERIFY(src.contains(QStringLiteral("function onPointerOverItemsChanged()")));
+
+    QFile appletsContainer(QStringLiteral(LATTE_SOURCE_DIR
+                                          "/containment/package/contents/ui/layouts/AppletsContainer.qml"));
+    QVERIFY(appletsContainer.open(QFile::ReadOnly | QFile::Text));
+    const QString layoutSource = QString::fromUtf8(appletsContainer.readAll());
+    QVERIFY(layoutSource.contains(QStringLiteral("readonly property bool rowContainsMouse: rowHover.hovered")));
+    QVERIFY(layoutSource.contains(QStringLiteral("HoverHandler")));
 }
 
 void SourceContractTest::myViewClientIntPropertiesUseSafeIntGuardAgainstUndefined()
@@ -6854,9 +6869,9 @@ void SourceContractTest::backgroundLengthHeldDuringParabolicWave()
     QVERIFY(!parabolicSource.contains(QStringLiteral("Behavior on stretchApplied")));
 
     //! Leaving the dock must restore at once; only the icon-to-icon gap keeps
-    //! the grace timer.
+    //! the grace timer. The capsule's end padding counts as leaving the row.
     QVERIFY(parabolicSource.contains(QStringLiteral("function restoreZoomToRest()")));
-    QVERIFY(parabolicSource.contains(QStringLiteral("if (!pointerIsInsideDock)")));
+    QVERIFY(parabolicSource.contains(QStringLiteral("if (!pointerIsInsideDock || !pointerOverItems)")));
     QVERIFY(!parabolicSource.contains(QStringLiteral("stretchReleaseTimer")));
 
     QFile parabolicAbility(QStringLiteral(LATTE_SOURCE_DIR

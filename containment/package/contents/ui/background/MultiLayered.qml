@@ -36,7 +36,7 @@ BackgroundProperties{
     //! Material tuning for the KWin glass. Liquid glass keeps the backdrop
     //! mostly clear so the rim refraction and edge light stay visible; the
     //! dark scrim only closes the surface over bright wallpaper.
-    readonly property real glassBlurSigma: 0
+    readonly property real glassBlurSigma: 6
     readonly property color glassTintColor: Qt.rgba(0.96, 0.97, 1.0, 1.0)
     readonly property real glassTintOpacity: 0.0
     readonly property real glassScrimCap: 0.10
@@ -180,8 +180,9 @@ BackgroundProperties{
     //! macOS-style fixed-length wave. While the magnification runs the capsule
     //! keeps the resting length plus the band reserved for it, so its edges stay
     //! put instead of following every spring frame; the icons simply grow inside
-    //! the frame. Released as soon as the pointer leaves the dock, where the
-    //! dock shrinks back to its resting length through a single animation.
+    //! the frame. Released together with the icons once the wave ends (the
+    //! pointer leaves the magnified items), where the dock shrinks back to its
+    //! resting length through a single animation.
     function heldContentLength(liveContentLength) {
         const held = root.parabolic ? root.parabolic.stretchedLength : -1;
 

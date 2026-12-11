@@ -108,15 +108,46 @@ AbilityHost.ParabolicEffect {
     readonly property bool pointerIsInsideDock: (parabolic.view && parabolic.view.visibility)
                                                 ? parabolic.view.visibility.containsMouse : false
 
+    //! True while the pointer is over the applet row itself (gaps and
+    //! separators included), not over the capsule's end padding. The two
+    //! paddings outside the row have no item to feed the wave, so a restore
+    //! started there must not wait for the icon-to-icon grace period.
+    readonly property bool pointerOverItems: {
+        if (!parabolic.layouts) {
+            return false;
+        }
+
+        return (parabolic.layouts.startLayout && parabolic.layouts.startLayout.rowContainsMouse)
+                || (parabolic.layouts.mainLayout && parabolic.layouts.mainLayout.rowContainsMouse)
+                || (parabolic.layouts.endLayout && parabolic.layouts.endLayout.rowContainsMouse);
+    }
+
+    Connections {
+        target: parabolic
+        //! Moving from an icon into the capsule's end padding must restore at
+        //! once. Letting the grace timer run there leaves the icons frozen at
+        //! full size while the pointer sits in the padding, which reads as a
+        //! stutter. Entering the next icon still cancels the restore: the
+        //! timer stays armed on the row and the short interval absorbs the
+        //! crossing.
+        function onPointerOverItemsChanged() {
+            if (!parabolic.pointerOverItems && !parabolic.currentParabolicItem) {
+                parabolic.stopRestoreZoomTimer();
+                parabolic.restoreZoomToRest();
+            }
+        }
+    }
+
     function startRestoreZoomTimer(){
         if (restoreZoomIsBlocked) {
             return;
         }
 
-        //! Outside the dock there is nothing left to wait for: the wave is over
-        //! the moment the pointer leaves. The grace period only exists for the
-        //! gap between two items, where the neighbour has to re-enter first.
-        if (!pointerIsInsideDock) {
+        //! Outside the dock, or outside the item row, there is nothing left to
+        //! wait for: the wave is over the moment the pointer leaves. The grace
+        //! period only exists for the gap between two items, where the
+        //! neighbour has to re-enter first.
+        if (!pointerIsInsideDock || !pointerOverItems) {
             restoreZoomToRest();
             return;
         }
@@ -183,8 +214,15 @@ AbilityHost.ParabolicEffect {
     //! The dock therefore keeps a constant length while the wave runs: the
     //! resting length plus one band reserved for the magnification. Icons grow
     //! inside that band and the edges stay exactly where they were.
-    readonly property bool waveIsActive: pointerIsInsideDock
-                                        || currentParabolicItem !== null
+    //!
+    //! The band is tied to the magnification, not to the pointer merely being
+    //! somewhere on the capsule. Hovering the capsule's end padding has no item
+    //! under it to magnify, so reserving the band there widens the dock with
+    //! nothing growing inside; after leaving an icon the same flag also kept the
+    //! dock at full width while the icons were already shrinking, which read as
+    //! the icons closing first and the capsule following late. The grace timer
+    //! below is what keeps the band during an icon-to-icon gap.
+    readonly property bool waveIsActive: currentParabolicItem !== null
                                         || restoreZoomTimer.running
 
     //! Width reserved for the wave. The cosine falloff integrates to one icon

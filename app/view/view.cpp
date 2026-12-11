@@ -172,6 +172,14 @@ View::View(Plasma::Corona *corona, QScreen *targetScreen)
     //! Declares the dock capsule to the KWin Glass effect. The object owns no
     //! visual state until QML assigns a target and enables it.
     m_surfaceShape = new SurfaceShape(this);
+    //! Glass and legacy blur-behind exclude each other; refresh the blur
+    //! region whenever the shape becomes live or retires.
+    connect(m_surfaceShape, &SurfaceShape::enabledChanged, m_effects, [this] {
+        QMetaObject::invokeMethod(m_effects, "updateEffects");
+    });
+    connect(m_surfaceShape, &SurfaceShape::activeChanged, m_effects, [this] {
+        QMetaObject::invokeMethod(m_effects, "updateEffects");
+    });
 
     // Pin color scheme before screen assignment
     updateSystemColorScheme(false);

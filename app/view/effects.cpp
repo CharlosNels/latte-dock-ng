@@ -490,7 +490,13 @@ void Effects::updateEffects()
 
     bool clearEffects{true};
 
-    if (m_drawEffects) {
+    //! When the glass shape is live, KWin's Glass effect owns the backdrop.
+    //! A legacy blur region would stack a second blur under the refraction, so
+    //! only non-glass panel modes ask for compositor blur.
+    const SurfaceShape *shape = m_view->surfaceShape();
+    const bool glassOwnsBackdrop = shape && shape->available() && shape->isEnabled();
+
+    if (m_drawEffects && !glassOwnsBackdrop) {
         // At near-full opacity the panel is effectively opaque — blur-behind
         // and background-contrast are barely visible through it. The binary
         // QRegion mask would only create visual artifacts (jagged edges at

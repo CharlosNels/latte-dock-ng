@@ -182,6 +182,7 @@ int shapeVersion(const kos_surface_shape_v1 *shape)
 void Latte::SurfaceShapeSyncItem::updatePolish()
 {
     wl_surface *surface = nullptr;
+    QQuickItem *updateItem = nullptr;
     bool dirty = false;
     for (SurfaceShape *shape : std::as_const(shapes)) {
         if (!shape->m_syncPending) {
@@ -190,6 +191,7 @@ void Latte::SurfaceShapeSyncItem::updatePolish()
         shape->sync();
         if (shape->m_surface) {
             surface = shape->m_surface;
+            updateItem = shape->m_target;
         }
         dirty = true;
     }
@@ -198,7 +200,14 @@ void Latte::SurfaceShapeSyncItem::updatePolish()
         && wl_proxy_get_version(reinterpret_cast<wl_proxy *>(manager)) >= 8) {
         kos_surface_shape_manager_v1_commit(manager, surface);
         //! The shape batch is only applied on the next wl_surface commit.
-        window()->update();
+        //! Damage only the capsule: the dock window includes a large
+        //! transparent auto-hide margin, and repainting all of it every frame
+        //! made hover animation needlessly expensive.
+        if (updateItem) {
+            updateItem->update();
+        } else {
+            window()->update();
+        }
     }
 }
 
@@ -673,7 +682,9 @@ void SurfaceShape::releaseShape()
         auto *manager = ShapeProtocol::instance().manager();
         if (transaction && manager && m_surface) {
             kos_surface_shape_manager_v1_commit(manager, m_surface);
-            if (m_window) {
+            if (m_target) {
+                m_target->update();
+            } else if (m_window) {
                 m_window->update();
             }
         }

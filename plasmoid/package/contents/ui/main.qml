@@ -23,6 +23,8 @@ import org.kde.latte.compat.taskmanager as TaskManagerApplet
 import org.kde.latte.core as LatteCore
 import org.kde.latte.components as LatteComponents
 
+import "../code/parabolicwave.js" as ParabolicWave
+
 import org.kde.latte.private.tasks as LatteTasks
 
 import "task" as Task
@@ -49,10 +51,22 @@ PlasmoidItem {
     Layout.fillWidth: scrollingEnabled && !root.vertical
     Layout.fillHeight: scrollingEnabled && root.vertical
 
-    Layout.minimumWidth: root.isHorizontal ? minimumLength : -1
-    Layout.minimumHeight: root.isHorizontal ? -1 : minimumLength
-    Layout.preferredWidth: root.isHorizontal ? taskLayoutLengthHint : taskLayoutThicknessHint
-    Layout.preferredHeight: root.isHorizontal ? taskLayoutThicknessHint : taskLayoutLengthHint
+    //! The magnification band belongs to the applet, not to the task row: the
+    //! delegates keep their resting slots (see computeWave) while the applet
+    //! grows around them, so magnified edge icons stay inside the capsule and
+    //! the neighbouring applets are pushed aside instead of being covered.
+    //!
+    //! It has to be added to the *minimum* as well: the containment's
+    //! ItemWrapper writes the applet slot from `appletMinimumLength` as soon as
+    //! that exceeds one icon slot, and ignores the preferred length from then
+    //! on. A band on the preferred length alone therefore never widened the
+    //! dock. It is added here rather than to taskLayoutLengthHint so the scroll
+    //! viewport, its overflow detection and the row width keep following the
+    //! real content.
+    Layout.minimumWidth: root.isHorizontal ? minimumLength + root.waveLengthReserve : -1
+    Layout.minimumHeight: root.isHorizontal ? -1 : minimumLength + root.waveLengthReserve
+    Layout.preferredWidth: root.isHorizontal ? taskLayoutLengthHint + root.waveLengthReserve : taskLayoutThicknessHint
+    Layout.preferredHeight: root.isHorizontal ? taskLayoutThicknessHint : taskLayoutLengthHint + root.waveLengthReserve
     Layout.maximumWidth: -1
     Layout.maximumHeight: -1
 
@@ -65,6 +79,362 @@ PlasmoidItem {
     property bool inDraggingPhase: false
     property bool initializationStep: false //true
     property bool isHovered: false
+
+    //! macOS-style magnification wave, ported from NextKDE's dock.
+    //!
+    //! One pointer and one 0..1 amplitude drive every task delegate. The slots
+    //! keep their resting size (ParabolicItem.fixedSlot), so the layout is not
+    //! touched by the wave at all: the artwork scales in place and a paint
+    //! translation pushes the neighbours aside. Everything is sampled from
+    //! resting slot geometry, never from where an icon is currently drawn, so
+    //! an icon can not feed its own displacement back into the peak.
+    //!
+    //! The dock still has to lengthen, or the magnified edge icons would cover
+    //! the neighbouring applets. The applet takes exactly the length the painted
+    //! group gained (`waveReserve`, measured in computeWave) and the delegates
+    //! are shifted so that group stays centred inside it: the capsule ends at
+    //! the outermost painted icon instead of growing an empty band around the
+    //! resting row. Nothing here depends on the layout, so the wave cannot feed
+    //! back into its own length; what removed the old tremor is that the slots
+    //! keep their size, so no layout pass re-centres the row on every frame.
+    property bool wavePointerInside: false
+    property real wavePointer: NaN          // task row content pixels
+    property real waveProgress: 0
+    property bool waveDirty: true
+    //! Time constants of the amplitude. Growing tracks the pointer, so it is
+    //! quick; shrinking is what the eye reads as the dock "closing", and at the
+    //! same constant it was over in three frames, which looked like a snap.
+    readonly property real waveResponseSeconds: 0.06
+    readonly property real waveReleaseSeconds: 0.10
+    //! Escape hatch: false restores the legacy per-delegate relay path.
+    readonly property bool sharedWave: true
+    //! True while the amplitude is up. Consumers use it to stand back from the
+    //! zoom: the containment's restore-to-rest and the delegate's clear signal
+    //! must not pull the icons down under a pointer that is still on the row.
+    readonly property bool waveActive: root.sharedWave && root.waveProgress > 0
+
+    readonly property bool waveEnabled: root.sharedWave
+        && !root.inEditMode && !root.inDraggingPhase
+        && appletAbilities.parabolic.isEnabled
+        && appletAbilities.parabolic.factor.zoom > 1
+
+    //! Falloff radius in pixels. Spread presets 3/5/7 cover two to four icons
+    //! per side; the radius is expressed in slot pitch so crowded adaptive
+    //! layouts keep the same reach.
+    readonly property real waveRadius: Math.max(1,
+        appletAbilities.metrics.totals.length
+        * (appletAbilities.parabolic.spread / 2 + 0.5))
+
+    //! Extra length the applet has to take while the wave runs. It is measured
+    //! from the *painted* icon group (computeWave writes it): the capsule then
+    //! hugs the icons instead of growing a symmetric band around the resting
+    //! row, which is what left a gap towards the launcher when the pointer was
+    //! on the first icons and a large empty area when it was on the last ones.
+    //! It never depends on the layout, only on the pointer and the amplitude, so
+    //! it can not take part in a feedback loop.
+    property real waveReserve: 0
+
+
+    //! The value the Layout hints are allowed to see. A non-finite or absurd
+    //! reserve must never reach the applet length: NaN there collapses the task
+    //! strip to a single slot, and the list view then confirms that width with
+    //! the single delegate it creates, so the dock stays broken until restarted.
+    readonly property real waveLengthReserve: {
+        const reserve = root.waveReserve;
+        if (!Number.isFinite(reserve) || reserve <= 0)
+            return 0;
+        return Math.min(reserve, appletAbilities.metrics.totals.length * 6);
+    }
+
+    HoverHandler {
+        id: waveHover
+        blocking: false
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+    }
+
+    // The handler keeps reporting while the pointer crosses the gaps between
+    // two delegates, which per-delegate MouseAreas can not do: that is what
+    // lets the wave follow the pointer continuously instead of restarting at
+    // every icon boundary.
+    readonly property point _waveLivePointer: waveHover.hovered
+        ? waveHover.point.position : Qt.point(-10000, -10000)
+    on_WaveLivePointerChanged: root.waveDirty = true
+    onWaveEnabledChanged: root.waveDirty = true
+    onWavePointerInsideChanged: root.waveDirty = true
+
+    Connections {
+        target: waveHover
+        function onHoveredChanged() {
+            root.waveDirty = true;
+
+            //! Leaving the row has to tell the dock at once: while the pointer
+            //! is inside the view but off the row no frame runs, so nothing else
+            //! would report the exit and the icons stood still until the pointer
+            //! left the whole window - that is the one-second standstill.
+            if (!waveHover.hovered)
+                root.publishDockPointer(false);
+        }
+    }
+
+    Connections {
+        target: appletAbilities.parabolic
+        //! The dock's pointer moved: a change here is the only notification the
+        //! strip gets while the pointer is on another applet, and it has to
+        //! schedule a frame for the same reason a local move does.
+        function onDockWaveActiveChanged() { root.waveDirty = true }
+        function onDockWaveSceneXChanged() { root.waveDirty = true }
+        function onDockWaveSceneYChanged() { root.waveDirty = true }
+        //! The dock restores every applet a moment after the pointer left one
+        //! of them for this strip (BasicItem keeps the task icons out of that).
+        function onSglClearZoom() {
+            if (root.waveProgress > 0) {
+                root.waveDirty = true;
+            }
+        }
+    }
+
+    //! Marks the wave dirty when the row itself changes under a resting
+    //! pointer, so a task appearing next to the cursor still joins the wave.
+    Connections {
+        target: root
+        function onTasksCountChanged() { root.waveDirty = true }
+    }
+
+    //! The list view rebuilds its row when tasks appear, when the edge changes
+    //! and when it re-validates its viewport. Refreshing only while the wave is
+    //! up keeps the icons on the frame they belong to without scheduling any work
+    //! on a resting dock.
+    Connections {
+        target: icList
+        function onWidthChanged() {
+            if (root.waveProgress > 0)
+                root.waveDirty = true;
+        }
+        function onHeightChanged() {
+            if (root.waveProgress > 0)
+                root.waveDirty = true;
+        }
+    }
+
+    //! Convert a pointer position in applet coordinates into the task row's
+    //! content coordinates. Both the delegates and this value live in that
+    //! single space, so growing the applet around the row can not move the
+    //! wave relative to the cursor.
+    function waveAxisAt(position) {
+        const content = icList ? icList.contentItem : null;
+        if (!content)
+            return NaN;
+        const local = content.mapFromItem(root, position.x, position.y);
+        return root.vertical ? local.y : local.x;
+    }
+
+    //! The dock owns one pointer for the whole dock (the containment's hover
+    //! handler). It reaches this strip as a scene position, so the strip joins
+    //! the wave while the pointer is on a compact applet next to it, and the
+    //! applet keeps following while the pointer is on this strip.
+    readonly property bool waveHostPointerActive: root.waveEnabled
+        && !waveHover.hovered
+        && appletAbilities.parabolic.dockWaveActive
+
+    readonly property int waveTarget: (root.waveEnabled && (waveHover.hovered || root.waveHostPointerActive)) ? 1 : 0
+
+    //! The dock pointer in this row's content space. Scene coordinates are the
+    //! one space the strip and an applet both understand without holding a
+    //! reference to each other's items.
+    //! Report this strip's pointer to the dock while the pointer is on it: the
+    //! applets next to it take their scale from their distance to it, exactly
+    //! like the task icon at that distance. The strip's own hover handler is
+    //! inside its applet, so it sees the pointer the containment can not.
+    function publishDockPointer(inside) {
+        const content = icList ? icList.contentItem : null;
+        if (!content) {
+            return;
+        }
+
+        const axis = root.wavePointer;
+
+        if (!inside || !Number.isFinite(axis)) {
+            appletAbilities.parabolic.publishDockPointer(0, 0, false);
+            return;
+        }
+
+        const scene = content.mapToItem(null, root.vertical ? 0 : axis,
+                                        root.vertical ? axis : 0);
+        appletAbilities.parabolic.publishDockPointer(scene.x, scene.y, true);
+    }
+
+    function waveAxisFromScene() {
+        const content = icList ? icList.contentItem : null;
+        if (!content)
+            return NaN;
+
+        const local = content.mapFromItem(null,
+                                          appletAbilities.parabolic.dockWaveSceneX,
+                                          appletAbilities.parabolic.dockWaveSceneY);
+        return root.vertical ? local.y : local.x;
+    }
+
+    //! Lets a delegate ask for a fresh frame without owning the pointer: the
+    //! handler stays the single source of the position, but an event that only
+    //! the delegate sees (entering it, moving inside it) still schedules a pass.
+    function refreshWave() {
+        root.waveDirty = true;
+    }
+
+    FrameAnimation {
+        id: waveDriver
+        running: root.waveDirty || root.waveProgress !== root.waveTarget
+        onTriggered: {
+            root.waveDirty = false;
+            const inside = root.waveTarget === 1;
+            root.wavePointerInside = inside;
+
+            //! The pointer only moves while it is on the dock. While the wave
+            //! fades out it stays where it left: an invalid pointer would scale
+            //! every icon to rest on the very first frame of the fade and the
+            //! amplitude would have nothing left to animate.
+            if (inside) {
+                root.wavePointer = waveHover.hovered ? root.waveAxisAt(waveHover.point.position)
+                                                     : root.waveAxisFromScene();
+            }
+
+            root.waveProgress = ParabolicWave.advance(root.waveProgress, root.waveTarget,
+                Math.min(frameTime, 1 / 30),
+                inside ? root.waveResponseSeconds : root.waveReleaseSeconds, 0.001);
+            if (!Number.isFinite(root.wavePointer)) {
+                root.waveProgress = 0;
+            }
+            root.computeWave();
+            root.publishDockPointer(waveHover.hovered);
+
+            //! The wave leaves the dock on the fast path while the icons grow
+            //! (ParabolicItem arms it from zoom). Leaving it armed after the
+            //! amplitude reached zero would keep the hidden/edge spacers
+            //! snapping instead of easing until something else reset it.
+            if (root.waveProgress === 0)
+                appletAbilities.parabolic.setDirectRenderingEnabled(false);
+        }
+    }
+
+    //! One container pass for the whole row: the same pointer and the same
+    //! amplitude reach every delegate, so crossing a boundary can not make two
+    //! icons fight over the wave. `dx` is the analytic integral of the falloff,
+    //! so neighbours slide apart without any layout participation.
+    function computeWave() {
+        if (!root.sharedWave) {
+            root.waveReserve = 0;
+            return;
+        }
+
+        const content = icList ? icList.contentItem : null;
+        if (!content) {
+            root.waveReserve = 0;
+            return;
+        }
+
+        //! A non-finite magnification (metrics still settling) must never reach
+        //! a delegate: a NaN scale would stick to the icon geometry for good.
+        //! Falling back to 1 also resets the row when the effect is turned off.
+        const configuredZoom = appletAbilities.parabolic.factor.zoom;
+        const zoom = (Number.isFinite(configuredZoom) && configuredZoom > 1)
+            ? configuredZoom : 1;
+        const pitch = Math.max(1, appletAbilities.metrics.totals.length);
+        const artwork = Math.max(1, appletAbilities.metrics.iconSize);
+        const half = artwork / 2;
+        const radius = root.waveRadius;
+        const progress = root.waveProgress;
+        const amount = Math.max(0, zoom - 1) * progress;
+        const pointer = root.wavePointer;
+        const pointerValid = Number.isFinite(pointer);
+        const children = content.children;
+        const entries = [];
+
+        for (var i = 0; i < children.length; ++i) {
+            const child = children[i];
+            if (!child || !child.applyWave || !child.visible)
+                continue;
+
+            const center = root.vertical ? child.y + child.height / 2
+                                         : child.x + child.width / 2;
+
+            //! A delegate that has no slot yet (startup, an edge relocation, a
+            //! list view rebuilding its content) has no usable geometry. Feeding
+            //! a non-finite centre into the measurement below is what published a
+            //! NaN into the applet's Layout hints once: the applet collapsed to a
+            //! single slot, the viewport then created a single delegate, and its
+            //! own content length confirmed that wrong width for good.
+            if (!Number.isFinite(center) || !(child.width > 0))
+                continue;
+
+            const d = pointerValid ? center - pointer : NaN;
+            const growable = !child.isSeparator;
+            const influence = (pointerValid && growable)
+                ? progress * ParabolicWave.influenceAt(d, radius) : 0;
+            const scale = 1 + Math.max(0, zoom - 1) * influence;
+            const dx = pointerValid
+                ? ParabolicWave.displacement(d, radius, pitch, artwork, amount) : 0;
+            entries.push({ child: child, scale: scale, dx: dx, center: center, half: half });
+        }
+
+        if (entries.length === 0) {
+            root.waveReserve = 0;
+            return;
+        }
+
+        //! Resting and painted span of the measured group. The growth is derived
+        //! from these two only: it must never read the applet's own length, or the
+        //! length would depend on the wave and the wave on the length.
+        var restLeft = Infinity, restRight = -Infinity;
+        var paintedLeft = Infinity, paintedRight = -Infinity;
+        for (var m = 0; m < entries.length; ++m) {
+            const e = entries[m];
+            restLeft = Math.min(restLeft, e.center - e.half);
+            restRight = Math.max(restRight, e.center + e.half);
+            paintedLeft = Math.min(paintedLeft, e.center - e.half * e.scale + e.dx);
+            paintedRight = Math.max(paintedRight, e.center + e.half * e.scale + e.dx);
+        }
+
+        //! How much longer the row has to be so that the magnified artwork still
+        //! fits: exactly the extent the painted group gained. Capped so that a
+        //! broken frame can never ask the applet for an absurd length.
+        var growth = paintedRight - paintedLeft - (restRight - restLeft);
+        if (!Number.isFinite(growth) || growth < 0)
+            growth = 0;
+        growth = Math.min(growth, pitch * 6);
+
+        //! The applet grows around its own centre while the row stays centred in
+        //! it, so the painted group is shifted by the same amount to stay flush
+        //! with both capsule ends: no band, no gap towards the neighbouring
+        //! applet, and no dead area that still counts as a hit on the edge icon.
+        //! The shift is measured against the icons' own resting centre, never
+        //! against the applet or the viewport length: the applet's preferred size
+        //! already reads the list view, and a term that read it back into the
+        //! length would close a feedback loop (it diverged into a collapsed
+        //! single-slot strip once).
+        //! The capsule takes exactly the room the painted icons need at this
+        //! pointer position, so both ends of the row sit flush against it and no
+        //! empty band appears between the launcher and the first task icon. A
+        //! latched reserve (the previous attempt, to stop the length from
+        //! following the pointer) kept the maximum of the whole sweep, and the
+        //! leftover was a gap the width of two icons that no shift could place
+        //! anywhere harmless.
+        const reserve = growth;
+
+        //! The applet grows around its own centre while the row stays centred in
+        //! it, so the painted group is shifted by the same amount to stay flush
+        //! with both capsule ends: no band, no gap towards a neighbouring applet,
+        //! and no dead area that still counts as a hit on the edge icon.
+        const shift = (restLeft + restRight - paintedLeft - paintedRight) / 2;
+        const safeShift = Number.isFinite(shift) ? shift : 0;
+
+        root.waveReserve = reserve;
+
+        for (var k = 0; k < entries.length; ++k) {
+            const entry = entries[k];
+            entry.child.applyWave(entry.scale, entry.dx + safeShift);
+        }
+    }
+
     property bool showBarLine: plasmoid.configuration.showBarLine
     property bool useThemePanel: plasmoid.configuration.useThemePanel
     property bool taskInAnimation: noTasksInAnimation > 0 ? true : false
@@ -1011,6 +1381,10 @@ PlasmoidItem {
         bridge: root.latteBridge
         layout: icList.contentItem
         tasksModel: tasksModel
+
+        // The shared wave grows the applet on purpose; publish it so the dock
+        // does not shrink the icons towards the reserved band.
+        parabolic.waveActive: root.waveActive
 
         animations.local.speedFactor.current: root.plasmoid.configuration.durationTime
         animations.local.requirements.zoomFactor: root.hasHighThicknessAnimation && LatteCore.WindowSystem.compositingActive ? 1.65 : 1.0

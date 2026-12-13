@@ -357,6 +357,45 @@ Item{
     //! their size while they continue to relay the wave to their neighbours.
     readonly property bool inPlaceMagnificationSupported: layoutLength <= appletItem.metrics.iconSize * 1.6
 
+    //! True when the dock's wave owns this applet's magnification: it is
+    //! icon-sized, or it is fixed-slot applet that is magnified by a transform
+    //! (the launcher reports its own natural width and keeps its slot, so its
+    //! scale is applied by `externalAppletUsesFixedSlotSizing` even when that
+    //! slot is a little wider than one icon). Everything else keeps latte's
+    //! per-index relay, which is what wide widgets need.
+    readonly property bool dockWaveOwned: inPlaceMagnificationSupported
+            || (appletItem.externalAppletUsesFixedSlotSizing && appletItem.parabolicEffectIsSupported)
+
+    //! True when this applet is the first (or the last) visible applet of the
+    //! whole dock, whichever of the three layouts holds it.
+    readonly property bool atDockStart: {
+        const layouter = appletItem.layouter;
+        if (!layouter || appletItem.index < 0) {
+            return false;
+        }
+        if (layouter.startLayout.firstVisibleIndex >= 0) {
+            return appletItem.index === layouter.startLayout.firstVisibleIndex;
+        }
+        if (layouter.mainLayout.firstVisibleIndex >= 0) {
+            return appletItem.index === layouter.mainLayout.firstVisibleIndex;
+        }
+        return appletItem.index === layouter.endLayout.firstVisibleIndex;
+    }
+
+    readonly property bool atDockEnd: {
+        const layouter = appletItem.layouter;
+        if (!layouter || appletItem.index < 0) {
+            return false;
+        }
+        if (layouter.endLayout.lastVisibleIndex >= 0) {
+            return appletItem.index === layouter.endLayout.lastVisibleIndex;
+        }
+        if (layouter.mainLayout.lastVisibleIndex >= 0) {
+            return appletItem.index === layouter.mainLayout.lastVisibleIndex;
+        }
+        return appletItem.index === layouter.startLayout.lastVisibleIndex;
+    }
+
     property Item wrapperContainer: _wrapperContainer
     property Item overlayIconLoader: _overlayIconLoader
 
@@ -853,6 +892,26 @@ Item{
             if (!appletItem.externalAppletUsesFixedSlotSizing
                     && !(wrapper.zoomInPlace && wrapper.inPlaceMagnificationSupported)) {
                 return Item.Center;
+            }
+
+            //! An icon-sized applet magnifies inside a slot that keeps its
+            //! size. At the end of the dock it would grow past the capsule's
+            //! outer edge and hang outside it, so there it grows towards the
+            //! dock's inside only: its outer side stays where the capsule ends,
+            //! like the first or last task icon does.
+            if (wrapper.zoomInPlace && wrapper.inPlaceMagnificationSupported) {
+                const atEnd = wrapper.atDockStart ? "start" : (wrapper.atDockEnd ? "end" : "");
+
+                switch (plasmoid.location) {
+                case PlasmaCore.Types.BottomEdge:
+                    return atEnd === "start" ? Item.BottomLeft : (atEnd === "end" ? Item.BottomRight : Item.Bottom);
+                case PlasmaCore.Types.TopEdge:
+                    return atEnd === "start" ? Item.TopLeft : (atEnd === "end" ? Item.TopRight : Item.Top);
+                case PlasmaCore.Types.LeftEdge:
+                    return atEnd === "start" ? Item.TopLeft : (atEnd === "end" ? Item.BottomLeft : Item.Left);
+                case PlasmaCore.Types.RightEdge:
+                    return atEnd === "start" ? Item.TopRight : (atEnd === "end" ? Item.BottomRight : Item.Right);
+                }
             }
 
             if (plasmoid.location === PlasmaCore.Types.BottomEdge) {

@@ -437,6 +437,8 @@ private Q_SLOTS:
     void metaHoldPreferenceIsAnOptInThatTheDialogDoesNotForce();
     void shortcutBadgeShadowEffectsAnchorToTheirLoader();
     void backgroundLengthHeldDuringParabolicWave();
+    void taskWaveKeepsItsSlotsAndReservesItsBand();
+    void qmlSourcesHaveNoDuplicateTopLevelProperties();
 };
 
 void SourceContractTest::visibilityManagerBlockerWrappersDelegateTransitions()
@@ -6904,4 +6906,115 @@ void SourceContractTest::backgroundLengthHeldDuringParabolicWave()
                                   "/containment/package/contents/ui/abilities/AutoSize.qml"));
     QVERIFY(autoSize.open(QIODevice::ReadOnly | QIODevice::Text));
     QVERIFY(QString::fromUtf8(autoSize.readAll()).contains(QStringLiteral("!parabolic.waveIsActive")));
+}
+
+
+void SourceContractTest::taskWaveKeepsItsSlotsAndReservesItsBand()
+{
+    // The task strip's magnification wave, ported from NextKDE. The invariants
+    // that keep it from trembling, from squeezing the icons together, and from
+    // sizing the dock by anything but the painted group.
+    QFile plankQml(QStringLiteral(LATTE_SOURCE_DIR "/plasmoid/package/contents/ui/main.qml"));
+    QVERIFY(plankQml.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString plankSource = QString::fromUtf8(plankQml.readAll());
+
+    //! One container owns the pointer and the amplitude.
+    QVERIFY(plankSource.contains(QStringLiteral("HoverHandler")));
+    QVERIFY(plankSource.contains(QStringLiteral("function computeWave()")));
+    QVERIFY(plankSource.contains(QStringLiteral("function waveAxisAt(position)")));
+    QVERIFY(plankSource.contains(QStringLiteral("function waveAxisFromScene()")));
+    QVERIFY(plankSource.contains(QStringLiteral("root.computeWave();")));
+    QVERIFY(plankSource.contains(QStringLiteral("content.mapFromItem(null,")));
+    //! A per-delegate pointer feed is what made the peak jump between icons.
+    QVERIFY(!plankSource.contains(QStringLiteral("setWaveFromItem")));
+    QVERIFY(!plankSource.contains(QStringLiteral("scheduleWaveClear")));
+
+    //! The dock length is the room the painted icons need: never the applet's own
+    //! size (that closed a feedback loop and collapsed the strip to one slot).
+    QVERIFY(plankSource.contains(QStringLiteral("taskLayoutLengthHint + root.waveLengthReserve")));
+    QVERIFY(plankSource.contains(QStringLiteral("minimumLength + root.waveLengthReserve")));
+    QVERIFY(plankSource.contains(QStringLiteral("readonly property real waveLengthReserve: {")));
+    QVERIFY(plankSource.contains(QStringLiteral("if (!Number.isFinite(reserve) || reserve <= 0)")));
+    QVERIFY(plankSource.contains(QStringLiteral("const reserve = growth;")));
+    QVERIFY(plankSource.contains(QStringLiteral("const shift = (restLeft + restRight - paintedLeft - paintedRight) / 2;")));
+    QVERIFY(plankSource.contains(QStringLiteral("entry.child.applyWave(entry.scale, entry.dx + safeShift)")));
+    QVERIFY(plankSource.contains(QStringLiteral("inside ? root.waveResponseSeconds : root.waveReleaseSeconds")));
+
+    QFile waveMath(QStringLiteral(LATTE_SOURCE_DIR "/plasmoid/package/contents/code/parabolicwave.js"));
+    QVERIFY(waveMath.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString waveSource = QString::fromUtf8(waveMath.readAll());
+    QVERIFY(waveSource.contains(QStringLiteral("function influenceAt(distance, radius)")));
+    QVERIFY(waveSource.contains(QStringLiteral("function displacement(distance, radius, pitch, artwork, amount)")));
+    QVERIFY(waveSource.contains(QStringLiteral("function advance(current, target, deltaSeconds")));
+    //! The peak icon expands to both sides without moving, so the displacement
+    //! pays for it with the half-slot ramp; the integral alone left the largest
+    //! icons touching each other.
+    QVERIFY(waveSource.contains(QStringLiteral("Math.min(d, shoulder) + support * integral")));
+
+    QFile delegate(QStringLiteral(LATTE_SOURCE_DIR "/declarativeimports/abilities/items/BasicItem.qml"));
+    QVERIFY(delegate.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString delegateSource = QString::fromUtf8(delegate.readAll());
+    QVERIFY(delegateSource.contains(QStringLiteral("function applyWave(scale, dx)")));
+    QVERIFY(delegateSource.contains(QStringLiteral("transform: Translate")));
+    QVERIFY(delegateSource.contains(QStringLiteral("x: abilityItem.isHorizontal ? abilityItem.waveDx : 0")));
+    //! A stale containment restore must not pull the icons down under a pointer
+    //! that is still on the row.
+    QVERIFY(delegateSource.contains(QStringLiteral("abilityItem.waveHost.waveActive")));
+
+    QFile slot(QStringLiteral(LATTE_SOURCE_DIR "/declarativeimports/abilities/items/basicitem/ParabolicItem.qml"));
+    QVERIFY(slot.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString slotSource = QString::fromUtf8(slot.readAll());
+    QVERIFY(slotSource.contains(QStringLiteral("readonly property bool fixedSlot: abilityItem.waveMode")));
+}
+
+void SourceContractTest::qmlSourcesHaveNoDuplicateTopLevelProperties()
+{
+    // qmllint accepts a duplicated top-level property, but the QML engine does
+    // not: the component fails to load and the whole dock goes blank. An edit
+    // that leaves one behind is invisible until the dock restarts, so it is
+    // checked here instead.
+    const QStringList files = {
+        QStringLiteral(LATTE_SOURCE_DIR "/containment/package/contents/ui/abilities/privates/ParabolicEffectPrivate.qml"),
+        QStringLiteral(LATTE_SOURCE_DIR "/containment/package/contents/ui/main.qml"),
+        QStringLiteral(LATTE_SOURCE_DIR "/containment/package/contents/ui/applet/ParabolicArea.qml"),
+        QStringLiteral(LATTE_SOURCE_DIR "/containment/package/contents/ui/applet/ItemWrapper.qml"),
+        QStringLiteral(LATTE_SOURCE_DIR "/plasmoid/package/contents/ui/main.qml"),
+        QStringLiteral(LATTE_SOURCE_DIR "/declarativeimports/abilities/definition/ParabolicEffect.qml"),
+        QStringLiteral(LATTE_SOURCE_DIR "/declarativeimports/abilities/client/ParabolicEffect.qml"),
+        QStringLiteral(LATTE_SOURCE_DIR "/declarativeimports/abilities/bridge/ParabolicEffect.qml"),
+    };
+
+    //! Only the root object's properties are tracked: four spaces of indent, and
+    //! a duplicate there is always fatal.
+    const QRegularExpression propertyLine(QStringLiteral("^    (?:readonly )?property [\\w<>:.]* ?([\\w]+)"));
+    QVERIFY(propertyLine.isValid());
+
+    for (const QString &path : files) {
+        QFile file(path);
+        QVERIFY2(file.open(QIODevice::ReadOnly | QIODevice::Text), qPrintable(path));
+
+        const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
+        QSet<QString> seen;
+        QSet<QString> duplicated;
+
+        for (const QString &line : lines) {
+            const auto match = propertyLine.match(line);
+
+            if (!match.hasMatch()) {
+                continue;
+            }
+
+            const QString name = match.captured(1);
+
+            if (seen.contains(name)) {
+                duplicated.insert(name);
+            }
+
+            seen.insert(name);
+        }
+
+        QVERIFY2(duplicated.isEmpty(),
+                 qPrintable(path + QStringLiteral(" duplicates: ")
+                            + QStringList(duplicated.values()).join(QStringLiteral(", "))));
+    }
 }

@@ -104,6 +104,13 @@ Item {
     onParabolicEntered: function(mouseX, mouseY) {
         lastMousePoint = Qt.point(mouseX, mouseY);
 
+        //! This area sits above the applet, so it is the one hover witness that
+        //! survives an applet taking the hover for itself (the containment's own
+        //! hover handler, above the applets, does not). Report the pointer to the
+        //! dock wave so the whole row magnifies from one position.
+        parabolic.setDockPointerFromItem(_parabolicArea, mouseX, mouseY,
+                                         "applet:" + appletItem.index, true);
+
         if (isThinTooltipEnabled && !(isSeparator || isSpacer || isMarginsAreaSeparator)) {
             appletItem.thinTooltip.show(appletItem.tooltipVisualParent, applet.title);
         }
@@ -133,6 +140,8 @@ Item {
 
     onParabolicMove: function(mouseX, mouseY) {
         lastMousePoint = Qt.point(mouseX, mouseY);
+        parabolic.setDockPointerFromItem(_parabolicArea, mouseX, mouseY,
+                                         "applet:" + appletItem.index, true);
 
         if (!appletItem.myView.isShownFully
                 || appletItem.originalAppletBehavior
@@ -168,6 +177,11 @@ Item {
         if (isThinTooltipEnabled) {
             appletItem.thinTooltip.hide(appletItem.tooltipVisualParent);
         }
+
+        //! The dock keeps the wave for a short grace so an applet-to-applet
+        //! crossing does not collapse the row on the gap.
+        parabolic.setDockPointerFromItem(_parabolicArea, 0, 0,
+                                         "applet:" + appletItem.index, false);
     }
 
     Connections{
@@ -189,9 +203,22 @@ Item {
             return;
         }
 
-        if (wrapper.zoomScale === 1 && (appletItem.firstAppletInContainer || appletItem.lastAppletInContainer)) {
-            //! first hover of first or last items in container
-            //! this way we make sure that neighbour items will increase their zoom faster
+        if (wrapper.dockWaveOwned) {
+            //! An icon-sized applet is an icon like the task icons next to it,
+            //! and the dock owns its magnification: one pointer and one
+            //! amplitude for the whole dock drive its scale, exactly like the
+            //! task strip's own wave (see the containment's parabolic abilities).
+            //! Writing a scale here as well would put the applet on a second
+            //! curve: its spring is ten milliseconds, so it reached full size
+            //! in a single frame, over a neighbour that never moved.
+            return;
+        }
+
+        if (wrapper.zoomScale === 1
+                && (appletItem.firstAppletInContainer || appletItem.lastAppletInContainer)) {
+            //! A wide widget at the end of the row cannot be approached from
+            //! outside the dock, so its first hover samples towards the centre
+            //! and its neighbours pick the wave up faster.
             var substep = length/4;
             var center = length/2;
             currentMousePosition = Math.min(Math.max(currentMousePosition, center-substep), center+substep);
@@ -199,13 +226,20 @@ Item {
 
         //use the new parabolic effect manager in order to handle all parabolic effect messages
         var scales = parabolic.applyParabolicEffect(index, currentMousePosition, length);
-        //! The hovered applet is no longer pinned to the maximum zoom: the cosine
-        //! peak follows the pointer, so it reaches factor.zoom only at its center.
+        //! The hovered applet is no longer pinned to the maximum zoom: the
+        //! falloff peak follows the pointer, so it reaches factor.zoom only at
+        //! the applet's centre.
         wrapper.zoomScaleTarget = scales.selfScale;
     } //scale
 
 
     function updateScale(nIndex, nScale){
+        //! Icon-sized applets are driven by the dock's wave; a per-index relay
+        //! value from a neighbour would fight it on every cross-applet move.
+        if (wrapper.dockWaveOwned) {
+            return;
+        }
+
         if(appletItem && (appletItem.index === nIndex) /*&& !appletItem.containsMouse*/){ /*disable it in order to increase parabolic effect responsiveness*/
             if ((parabolicEffectIsSupported && !appletItem.originalAppletBehavior && !appletItem.communicator.indexerIsSupported)
                     && applet

@@ -73,35 +73,60 @@ AbilityHost.ParabolicEffect {
     //! do not update during dragging/moving applets inConfigureAppletsMode
     readonly property bool isBindingUpdateEnabled: !(root.dragOverlay && root.dragOverlay.pressed)
 
+    //! One scan over the applet row answers both questions the containment has
+    //! about its applets: whether any of them blocks the zoom restore, and
+    //! whether any of them is running its own shared magnification wave (a task
+    //! strip keeps its slots and reserves the band itself, so `currentParabolicItem`
+    //! stays null and only the applet knows). Scanning once keeps the dock from
+    //! walking every applet twice per change.
+    readonly property var _appletRowState: {
+        var grid;
+        var restoreBlocked = false;
+        var waveActive = false;
+
+        for (var l=0; l<=2; ++l) {
+            if (l===0) {
+                grid = layouts.startLayout;
+            } else if (l===1) {
+                grid = layouts.mainLayout;
+            } else if (l===2) {
+                grid = layouts.endLayout;
+            }
+
+            if (!grid || !grid.children) {
+                continue;
+            }
+
+            for (var i=0; i<grid.children.length; ++i){
+                var appletItem = grid.children[i];
+
+                if (!appletItem || !appletItem.communicator || !appletItem.communicator.bridge
+                        || !appletItem.communicator.bridge.parabolic
+                        || !appletItem.communicator.bridge.parabolic.client) {
+                    continue;
+                }
+
+                var client = appletItem.communicator.bridge.parabolic.client;
+
+                if (client.waveActive) {
+                    waveActive = true;
+                }
+
+                if (appletItem.communicator.parabolicEffectIsSupported
+                        && client.local.restoreZoomIsBlocked) {
+                    restoreBlocked = true;
+                }
+            }
+        }
+
+        return { restoreBlocked: restoreBlocked, waveActive: waveActive };
+    }
+
     Binding{
         target: parabolic
         property: "restoreZoomIsBlockedFromApplet"
         when: isBindingUpdateEnabled
-        value: {
-            var grid;
-
-            for (var l=0; l<=2; ++l) {
-                if (l===0) {
-                    grid = layouts.startLayout;
-                } else if (l===1) {
-                    grid = layouts.mainLayout;
-                } else if (l===2) {
-                    grid = layouts.endLayout;
-                }
-
-                for (var i=0; i<grid.children.length; ++i){
-                    var appletItem = grid.children[i];
-                    if (appletItem
-                            && appletItem.communicator
-                            && appletItem.communicator.parabolicEffectIsSupported
-                            && appletItem.communicator.bridge.parabolic.client.local.restoreZoomIsBlocked) {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        }
+        value: parabolic._appletRowState.restoreBlocked
     }
 
     //! True while the pointer is anywhere on the dock, padding included.
@@ -169,6 +194,14 @@ AbilityHost.ParabolicEffect {
             return;
         }
 
+        //! A task strip that runs its own shared wave owns the zoom of *its*
+        //! icons: its delegates ignore this clear while their amplitude is up
+        //! (BasicItem.slotClearZoom) and settle themselves when the pointer
+        //! leaves. The clear must still run for everything else on the dock: an
+        //! applet that hands the pointer to the strip (the launcher next to it)
+        //! is no longer the current item, and returning here for the whole dock
+        //! left it magnified for as long as the strip's wave ran.
+
         //! While the pointer is inside, an item that already took the wave over
         //! must keep it. Outside the dock a remembered current item is stale —
         //! nothing can be hovered there — so it must not hold the wave back.
@@ -187,6 +220,254 @@ AbilityHost.ParabolicEffect {
 
     function setDirectRenderingEnabled(value) {
         _privates.directRenderingEnabled = value;
+    }
+
+    //! ONE WAVE FOR THE WHOLE DOCK
+    //!
+    //! The containment owns the pointer and the amplitude; every icon-sized
+    //! applet (the launcher, the tray) and the task strip magnify from them.
+    //! Before this, the launcher ran a hover animation of its own: it reached
+    //! its full size in one frame (its spring is ten milliseconds), it grew
+    //! over its neighbour because nothing moved that neighbour, and it never
+    //! reacted to a pointer that was on the task icons next to it.
+    //!
+    //! The pointer arrives from the applets themselves: each one's parabolic
+    //! area sits above the applet and reports its moves, and the task strip
+    //! reports through the abilities bridge. A handler on the containment root
+    //! can not do this job: hover reaches ancestors only while nothing below
+    //! accepted it, so it went blind over the launcher - an applet that takes
+    //! the hover for itself - and the dock read that as the pointer leaving and
+    //! collapsed.
+    //!
+    //! The position lives in scene coordinates (`dockWaveSceneX/Y`, from the
+    //! shared definition) so an applet, the strip and the containment all agree
+    //! without sharing item trees.
+    property real dockWaveTarget: 0
+
+    //! Time constants, the same the task strip uses: growing tracks the pointer,
+    //! and shrinking is what the eye reads as the dock closing.
+    readonly property real dockWaveEnterSeconds: 0.06
+    readonly property real dockWaveReleaseSeconds: 0.10
+
+    //! True for an icon-sized applet that magnifies: the launcher, a tray icon.
+    //! Wide widgets (clock, system tray, menu) keep their own size.
+    //!
+    //! The check deliberately does not ask whether the applet implements the
+    //! parabolic abilities (`communicator.parabolicEffectIsSupported`): the
+    //! launcher does not, and it is exactly the applet that has to follow the
+    //! wave. What matters is the containment's own support flag - the one that
+    //! gives the applet its hover area - plus an icon-sized, non-locked slot.
+    function isCompactWaveApplet(appletItem) {
+        return appletItem
+                && appletItem.parabolicEffectIsSupported
+                && !appletItem.indexerIsSupported
+                && !appletItem.isSeparator
+                && !appletItem.isMarginsAreaSeparator
+                && !appletItem.isHidden
+                && !appletItem.appletZoomIsLocked
+                && appletItem.wrapper
+                && appletItem.wrapper.dockWaveOwned;
+    }
+
+    //! Grace before the wave lets go: only long enough to absorb an
+    //! applet-to-applet crossing, where the leaving side reports first. Anything
+    //! longer reads as a standstill: the icons keep their size after the pointer
+    //! is already gone.
+    readonly property int dockWaveReleaseGraceMs: 60
+
+    //! Pointer sources, by id: an applet's own hover area, and the task strip.
+    //! One source leaving must not end the wave while another still holds the
+    //! pointer - moving from the task strip onto the launcher reports both in
+    //! the same frame, in either order.
+    property var dockWaveSources: ({})
+    property string dockWaveLastSource: ""
+
+    Connections {
+        target: parabolic.view && parabolic.view.visibility ? parabolic.view.visibility : null
+        ignoreUnknownSignals: true
+
+        function onContainsMouseChanged() {
+            if (!parabolic.view.visibility.containsMouse) {
+                parabolic.dockWaveSources = ({});
+                parabolic.dockWaveLastSource = "";
+                parabolic.dropDockWave();
+            }
+        }
+    }
+
+    Timer {
+        id: dockWaveReleaseTimer
+        interval: parabolic.dockWaveReleaseGraceMs
+        onTriggered: parabolic.dropDockWave()
+    }
+
+    function noteDockSource(id, sceneX, sceneY, active) {
+        if (!id) {
+            return;
+        }
+
+        var sources = {};
+        var keys = Object.keys(parabolic.dockWaveSources);
+        var valid = active && isFinite(sceneX) && isFinite(sceneY);
+
+        //! Copy without the id, then re-insert it last when it is active: the
+        //! last key is the source that moved most recently, and its position is
+        //! the one the wave peaks on.
+        for (var i = 0; i < keys.length; ++i) {
+            if (keys[i] !== id) {
+                sources[keys[i]] = parabolic.dockWaveSources[keys[i]];
+            }
+        }
+        if (valid) {
+            sources[id] = Qt.point(sceneX, sceneY);
+        }
+
+        parabolic.dockWaveSources = sources;
+
+        keys = Object.keys(sources);
+        var last = keys.length ? keys[keys.length - 1] : "";
+        parabolic.dockWaveLastSource = last;
+
+        //! Whether the pointer is on the dock, decided the moment a source
+        //! appears or leaves. The amplitude is the *animation* and its exponential
+        //! tail takes about a second to land; anything that waits for it (the task
+        //! strip did) holds the icons at full size for that second after the
+        //! pointer is gone, which is exactly the standstill that was reported.
+        parabolic.dockWaveActive = (last !== "");
+
+
+        if (last === "") {
+            //! An applet's hover area reports its exit as soon as the icon it
+            //! covers changes size - the cursor did not move, the geometry did.
+            //! Dropping the wave there collapsed the whole dock while the pointer
+            //! sat still on the launcher. The dock is one surface: as long as the
+            //! pointer is inside it, the wave stays up at the last position, and
+            //! only leaving the surface ends it.
+            if (parabolic.dockWaveTarget !== 0 && !dockWaveReleaseTimer.running) {
+                dockWaveReleaseTimer.restart();
+            }
+            return;
+        }
+
+        dockWaveReleaseTimer.stop();
+
+        var point = sources[last];
+        parabolic.dockWaveSceneX = point.x;
+        parabolic.dockWaveSceneY = point.y;
+
+        if (parabolic.isEnabled && parabolic.dockWaveTarget !== 1) {
+            parabolic.dockWaveTarget = 1;
+            //! The applets read this to join the wave: the task strip can not
+            //! see this containment's pointer, so it has to know that a wave is
+            //! running next to it. Without it only the launcher magnified and
+            //! the row around it stayed flat, which read as the dock collapsing
+            //! whenever the pointer reached the launcher.
+            parabolic.dockWaveActive = true;
+        }
+
+        //! The pointer also decides *where* the wave peaks, so a move has to
+        //! schedule a frame even while the amplitude is already up.
+        parabolic.dockWaveDirty = true;
+    }
+
+    //! Called by an applet's own hover area, which sits above the applet and is
+    //! the only witness that survives an applet taking the hover for itself.
+    function setDockPointerFromItem(item, localX, localY, id, active) {
+        if (!item || !isFinite(localX) || !isFinite(localY)) {
+            return;
+        }
+
+        var scene = item.mapToItem(null, localX, localY);
+        parabolic.noteDockSource(id, scene.x, scene.y, active !== false);
+    }
+
+    function setDockPointer(sceneX, sceneY, inside) {
+        parabolic.noteDockSource("dock", sceneX, sceneY, inside);
+    }
+
+    function dropDockWave() {
+        dockWaveReleaseTimer.stop();
+        parabolic.dockWaveActive = false;
+
+        if (parabolic.dockWaveTarget !== 0) {
+            parabolic.dockWaveTarget = 0;
+            parabolic.dockWaveDirty = true;
+        }
+    }
+
+    property bool dockWaveDirty: false
+
+    FrameAnimation {
+        id: dockWaveDriver
+        running: parabolic.dockWaveDirty
+                 || parabolic.dockWaveAmplitude !== parabolic.dockWaveTarget
+
+        onTriggered: {
+            parabolic.dockWaveDirty = false;
+            parabolic.stepDockWave(frameTime);
+        }
+    }
+
+    function stepDockWave(dt) {
+        var target = parabolic.dockWaveTarget;
+        var current = parabolic.dockWaveAmplitude;
+        var tau = (target > 0.5) ? parabolic.dockWaveEnterSeconds : parabolic.dockWaveReleaseSeconds;
+        var delta = Math.min(Math.max(dt, 0), 1 / 30);
+
+        if (!isFinite(current) || !(tau > 0)) {
+            parabolic.dockWaveAmplitude = target;
+            parabolic.driveCompactApplets(target);
+            return;
+        }
+
+        var next = target - (target - current) * Math.exp(-delta / tau);
+        if (Math.abs(target - next) < 0.001) {
+            next = target;
+        }
+
+        parabolic.dockWaveAmplitude = next;
+        parabolic.driveCompactApplets(next);
+    }
+
+    //! Scale every icon-sized applet from its distance to the dock's pointer.
+    //! The value is written with `snapZoomScale`: the amplitude above is the
+    //! animation, exactly like the task strip, so a second spring here would
+    //! lag behind the displacement of the neighbours.
+    function driveCompactApplets(amplitude) {
+        if (!layouts) {
+            return;
+        }
+
+        var pitch = Math.max(1, metrics.totals.length);
+        var horizontal = parabolic.horizontal;
+
+        for (var l = 0; l <= 2; ++l) {
+            var grid = (l === 0) ? layouts.startLayout
+                                 : ((l === 1) ? layouts.mainLayout : layouts.endLayout);
+            if (!grid || !grid.children) {
+                continue;
+            }
+
+            for (var i = 0; i < grid.children.length; ++i) {
+                var appletItem = grid.children[i];
+
+                if (!isCompactWaveApplet(appletItem)) {
+                    continue;
+                }
+
+                var scale = 1;
+
+                if (amplitude > 0) {
+                    var here = grid.mapFromItem(null, parabolic.dockWaveSceneX, parabolic.dockWaveSceneY);
+                    var center = horizontal ? appletItem.x + appletItem.width / 2
+                                            : appletItem.y + appletItem.height / 2;
+                    var distance = (center - (horizontal ? here.x : here.y)) / pitch;
+                    scale = parabolic.waveScaleAt(distance, amplitude);
+                }
+
+                appletItem.wrapper.snapZoomScale(scale);
+            }
+        }
     }
 
     function setCurrentParabolicItem(item) {
@@ -222,8 +503,17 @@ AbilityHost.ParabolicEffect {
     //! dock at full width while the icons were already shrinking, which read as
     //! the icons closing first and the capsule following late. The grace timer
     //! below is what keeps the band during an icon-to-icon gap.
+    //!
+    //! A task strip that runs its own shared wave reports the same state: it
+    //! keeps its slots and reserves its band itself, so no applet ever becomes
+    //! `currentParabolicItem`, and the dock still has to know that the length it
+    //! sees is grown on purpose (the automatic icon sizer would otherwise shrink
+    //! the icons towards that band).
+    readonly property bool appletWaveActive: parabolic._appletRowState.waveActive
+
     readonly property bool waveIsActive: currentParabolicItem !== null
                                         || restoreZoomTimer.running
+                                        || parabolic.appletWaveActive
 
     //! Width reserved for the wave. The cosine falloff integrates to one icon
     //! radius per side pair, so `(zoom - 1) * radius` icon slots is the exact
@@ -264,7 +554,11 @@ AbilityHost.ParabolicEffect {
     //! notify the driver's running binding.
     property real stretchVelocity: 0
 
-    readonly property real stretchTarget: (isEnabled && waveIsActive) ? 1 : 0
+    //! The task strip reserves its own band through the applet's layout hint
+    //! (see the plasmoid's waveReserve), so the capsule simply follows its
+    //! contents: a second reserve here would widen the dock by the band twice
+    //! and reintroduce the two-state stretch this containment used to run.
+    readonly property real stretchTarget: 0
 
     FrameAnimation {
         id: stretchSpringDriver

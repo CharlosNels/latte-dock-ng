@@ -27,6 +27,35 @@ Item {
 
     property Item currentParabolicItem: null
 
+    //! Dock-level pointer state, published by the containment.
+    //!
+    //! One pointer and one 0..1 amplitude drive the whole dock: the script
+    //! launcher, the tray icons and the task strip all magnify from the same
+    //! value, so an applet can not run a hover animation of its own while its
+    //! neighbours stay at rest. The position is in scene coordinates, which
+    //! every applet can map into its own space without knowing the dock's item
+    //! tree.
+    property bool dockWaveActive: false
+    property real dockWaveSceneX: 0
+    property real dockWaveSceneY: 0
+    property real dockWaveAmplitude: 0
+
+    //! Magnification of an item `distanceInIcons` away from the pointer, scaled
+    //! by the dock-wide amplitude. The task strip's own wave uses the same
+    //! kernel, so an applet and a task icon at the same distance are the same
+    //! size, at the same moment.
+    function waveScaleAt(distanceInIcons, amplitude) {
+        var zoom = factor.zoom;
+        if (!isFinite(zoom) || zoom <= 1 || !(amplitude > 0)) {
+            return 1;
+        }
+        var radius = magnifyRadius;
+        var t = Math.min(1, Math.abs(distanceInIcons) / radius);
+        var kernel = 1 - t * t * t * (10 + t * (-15 + 6 * t));
+        var scale = 1 + (zoom - 1) * kernel * Math.min(1, amplitude);
+        return (scale < 1.0001) ? 1 : scale;
+    }
+
     signal sglClearZoom();
     signal sglUpdateLowerItemScale(int delegateIndex, variant newScales);
     signal sglUpdateHigherItemScale(int delegateIndex, variant newScales);
@@ -80,10 +109,16 @@ Item {
     readonly property real springValueThreshold: 0.0005
     readonly property real springVelocityThreshold: 0.005
 
-    //! Cosine fisheye falloff: factor.zoom at distance 0, reaching 1.0 with
-    //! zero slope at the radius edge. Distances are icon units measured from
-    //! the pointer, not from the hovered item's index, so the peak travels
-    //! with the cursor instead of being pinned onto one item.
+    //! Fisheye falloff: factor.zoom at distance 0, reaching 1.0 with zero
+    //! first and second derivatives at the radius edge. Distances are icon
+    //! units measured from the pointer, not from the hovered item's index, so
+    //! the peak travels with the cursor instead of being pinned onto one item.
+    //!
+    //! The kernel is the quintic smootherstep the task strip's shared wave uses
+    //! (parabolicwave.js, ported from NextKDE): an applet and a task icon are
+    //! the same size, so they must magnify with the same profile. A cosine here
+    //! made the launcher spread its neighbours slightly wider than the task
+    //! icons did, which read as two different effects on one dock.
     function scaleAtDistance(distanceInIcons) {
         var zoom = factor.zoom;
 
@@ -95,8 +130,9 @@ Item {
         }
 
         var radius = magnifyRadius;
-        var distance = Math.min(Math.abs(distanceInIcons), radius);
-        var scale = 1 + (zoom - 1) * 0.5 * (1 + Math.cos(Math.PI * distance / radius));
+        var t = Math.min(1, Math.abs(distanceInIcons) / radius);
+        var kernel = 1 - t * t * t * (10 + t * (-15 + 6 * t));
+        var scale = 1 + (zoom - 1) * kernel;
 
         //! Values indistinguishable from rest must compare equal to it: items
         //! use strict equality with 1 to decide whether they are zoomed, and a

@@ -20,15 +20,14 @@ Item{
     width: abilityItem.isHorizontal ? length : thickness
     height: abilityItem.isHorizontal ? thickness : length
 
-    //! Immersive magnification: the layout slot grows with the icon, so the
-    //! neighbours are pushed aside and the dock lengthens exactly like the
-    //! macOS/win-vivid-bar fisheye (their LayoutEngine::CalculateXPositions
-    //! recomputes icon positions from the scaled widths). The wave itself is
-    //! sampled in *resting* slot coordinates (see ParabolicEventsArea), so a
-    //! growing slot can no longer drag its own peak: that feedback loop was why
-    //! slots used to be frozen, and freezing them made magnified icons overlap
-    //! instead of pushing their neighbours away.
-    readonly property bool fixedSlot: false
+    //! Fixed-slot wave (shared magnification, see the tasks applet's
+    //! computeWave): the *layout* geometry of the item never changes while the
+    //! wave runs. The artwork still grows, and the delegate's paint offset moves
+    //! it, so the row keeps one stable length and the dock one stable edge: a
+    //! slot that grew with the zoom made the row re-centre and the capsule
+    //! follow it on every frame, which is what shook the icons at both ends.
+    //! The historical per-delegate relay (no wave host) keeps the growing slot.
+    readonly property bool fixedSlot: abilityItem.waveMode
     readonly property real slotLength: abilityItem.abilities.metrics.totals.length
     readonly property real slotThickness: abilityItem.abilities.metrics.totals.thickness
                                           + abilityItem.abilities.metrics.margin.screenEdge

@@ -25,6 +25,7 @@ Item {
     readonly property int effectiveIndex: index >= 0 ? index : (taskItem.lastValidIndex >= 0 ? taskItem.lastValidIndex : index)
 
     readonly property bool containsMouse: (abilityItem.abilities.parabolic.currentParabolicItem === _parabolicArea) || parabolicMouseArea.containsMouse
+
     readonly property bool pointerContainsMouse: parabolicMouseArea.containsMouse
 
     readonly property bool isParabolicEnabled: parabolicEventsAreaLoader.isParabolicEnabled
@@ -44,13 +45,22 @@ Item {
         visible: true
 
         onEntered: {
-            abilityItem.abilities.parabolic.setCurrentParabolicItem(_parabolicArea);
+            // Shared-wave mode is driven by the applet-level HoverHandler: one
+            // pointer for the whole row, no per-delegate ownership to hand
+            // over. Keeping the containment's currentParabolicItem null also
+            // keeps its two-state capsule band closed, so the dock no longer
+            // stretches on enter/leave.
+            if (!abilityItem.waveMode) {
+                abilityItem.abilities.parabolic.setCurrentParabolicItem(_parabolicArea);
+            } else if (abilityItem.waveHost && abilityItem.waveHost.refreshWave) {
+                abilityItem.waveHost.refreshWave();
+            }
 
             if (isThinTooltipEnabled) {
                 abilityItem.abilities.thinTooltip.show(abilityItem.tooltipVisualParent, abilityItem.thinTooltipText);
             }
 
-            if (isParabolicEnabled) {
+            if (isParabolicEnabled && !abilityItem.waveMode) {
                 var vIndex = abilityItem.abilities.shortcuts.shortcutIndex(abilityItem.itemIndex);
                 abilityItem.abilities.parabolic.setCurrentParabolicItemIndex(vIndex);
             }
@@ -59,6 +69,14 @@ Item {
         }
 
         onPositionChanged: {
+            // The applet's HoverHandler owns the wave pointer. This area keeps
+            // the legacy relay alive only for hosts without a shared wave.
+            if (abilityItem.waveMode) {
+                if (abilityItem.waveHost && abilityItem.waveHost.refreshWave)
+                    abilityItem.waveHost.refreshWave();
+                return;
+            }
+
             if (!isParabolicEnabled || parabolicItem.isParabolicEventBlocked) {
                 return;
             }
@@ -73,8 +91,14 @@ Item {
         }
 
         onExited: {
-            if (abilityItem.abilities.parabolic.currentParabolicItem === _parabolicArea) {
+            // Wave mode exit is owned by the same HoverHandler, which keeps
+            // tracking across the gaps between delegates.
+            if (!abilityItem.waveMode
+                    && abilityItem.abilities.parabolic.currentParabolicItem === _parabolicArea) {
                 abilityItem.abilities.parabolic.setCurrentParabolicItem(null);
+            } else if (abilityItem.waveMode
+                       && abilityItem.waveHost && abilityItem.waveHost.refreshWave) {
+                abilityItem.waveHost.refreshWave();
             }
             _parabolicArea.parabolicExited();
         }
@@ -152,6 +176,8 @@ Item {
     }
 
     function calculateParabolicScales( currentMousePosition ){
+        if (abilityItem.waveMode)
+            return;
         if (abilityItem.abilities.parabolic.factor.zoom===1
                 || abilityItem.abilities.parabolic.restoreZoomIsBlocked
                 || parabolicItem.isParabolicEventBlocked) {
@@ -195,6 +221,8 @@ Item {
     } //zoom
 
     function updateScale(nIndex, nScale){
+        if (abilityItem.waveMode)
+            return;
         if (effectiveIndex === nIndex /*&& !_parabolicArea.containsMouse*/ /*&& !parabolicItem.isParabolicEventBlocked*/){ //!disabled them in order to provide smoother parabolic effect during dock showing and first hovering
             if (parabolicItem.isUpdatingOnlySpacers) {
                 var subSpacerScale = (nScale-1)/2;
@@ -208,6 +236,8 @@ Item {
     }
 
     function sltUpdateItemScale(delegateIndex, newScales, islower) {
+        if (abilityItem.waveMode)
+            return;
         if (!abilityItem.abilities.parabolic.tryEnterRelay()) {
             return;
         }

@@ -40,6 +40,16 @@ ContainmentItem {
     readonly property var indexerReference: indexer
     readonly property var layouterReference: layouter
 
+    //! ONE POINTER FOR THE WHOLE DOCK
+    //!
+    //! The dock wave (see abilities/privates/ParabolicEffectPrivate.qml) needs a
+    //! single pointer. It is reported by each applet's own parabolic area, which
+    //! sits above the applet and therefore survives an applet that takes the
+    //! hover for itself; the task strip reports through the abilities bridge.
+    //! A handler on this item would not do: hover reaches ancestors only while
+    //! nothing below accepted it, so it went blind over the very applet this
+    //! wave exists for, and the dock read that as the pointer leaving.
+
     // Decouple Kirigami theme from parent window to ensure every
     // containment (original or clone) resolves colors from the
     // same system palette regardless of per-window initialization.

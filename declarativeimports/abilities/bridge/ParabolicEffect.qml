@@ -16,6 +16,20 @@ BridgeItem {
         host.sglUpdateHigherItemScale(appletIndex+1, newScales);
     }
 
+    //! A strip that owns its own hover area reports its pointer to the dock.
+    //! The containment's own hover handler sits above the applets and can not
+    //! see the pointer once an applet (or a handler in it) takes the hover, so
+    //! the pointer travels here as a signal, the same way sglClearZoom does.
+    Connections {
+        target: client ? client : null
+
+        function onSglPublishPointer(sceneX, sceneY, active) {
+            if (host) {
+                host.noteDockSource("applet:" + appletIndex, sceneX, sceneY, active);
+            }
+        }
+    }
+
   /*Be Careful, needs to be considered how to not create
     endless recursion because each one calls the other.
     If client in inside a container and as such is using

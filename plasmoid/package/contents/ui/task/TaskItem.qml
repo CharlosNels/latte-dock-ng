@@ -21,6 +21,10 @@ AbilityItem.BasicItem {
     visible: false
     objectName: "TaskItem"
 
+    //! Fixed-slot wave: the tasks applet owns the pointer and amplitude, the
+    //! delegates only derive their own target from it.
+    waveHost: root
+
     isHidden: !visible || isForcedHidden || !occupiesLayoutSlot
     // Completion can reveal a new row before the entrance animation sets
     // its initial zoom. Publish its slot only after that setup, so ListView

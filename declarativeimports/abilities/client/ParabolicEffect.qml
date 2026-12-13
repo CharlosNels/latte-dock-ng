@@ -25,6 +25,18 @@ AbilityDefinition.ParabolicEffect {
     spread: ref.parabolic.spread
 
     readonly property bool isActive: hasBridgeParabolicHost
+
+    //! The dock-wide pointer, read straight from the containment's parabolic
+    //! host. Plain property reads need no function call across the bridge, and
+    //! a change here re-evaluates the task strip's wave driver.
+    readonly property bool dockWaveActive: hasBridgeParabolicHost ? ref.parabolic.dockWaveActive : false
+    readonly property real dockWaveSceneX: hasBridgeParabolicHost ? ref.parabolic.dockWaveSceneX : 0
+    readonly property real dockWaveSceneY: hasBridgeParabolicHost ? ref.parabolic.dockWaveSceneY : 0
+    //! True while this applet runs its own shared magnification wave (a task
+    //! strip that keeps its slots and reserves the band itself). The dock has
+    //! to know: the length it sees is grown on purpose, so the automatic icon
+    //! sizer must not try to shrink the icons towards it.
+    property bool waveActive: false
     //! private properties can not go to definition because can not be made readonly in there
     //! special care must be taken in order to be redefined in local properties
     readonly property bool directRenderingEnabled: ref.parabolic._privates.directRenderingEnabled
@@ -161,6 +173,7 @@ AbilityDefinition.ParabolicEffect {
         }
     }
 
+
     function sltTrackLowerItemScale(delegateIndex, newScales){
         //! send update signal to host
         if (hasBridgeParabolicHost && !suppressTrackRelay) {
@@ -182,6 +195,18 @@ AbilityDefinition.ParabolicEffect {
             } else if (clearrequestedfromlastacceptedsignal && delegateIndex<indexer.itemsCount) {
                 bridge.parabolic.clientRequestUpdateHigherItemScale(newScales);
             }
+        }
+    }
+
+    //! Report this applet's pointer to the dock, in scene coordinates. A signal,
+    //! not a call through the bridge: the bridge forwards signals reliably (it is
+    //! how sglClearZoom already travels), while a method invoked on the object on
+    //! the other side of it can be silently unavailable.
+    signal sglPublishPointer(real sceneX, real sceneY, bool active);
+
+    function publishDockPointer(sceneX, sceneY, active) {
+        if (hasBridgeParabolicHost) {
+            parabolic.sglPublishPointer(sceneX, sceneY, active);
         }
     }
 

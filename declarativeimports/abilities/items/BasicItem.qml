@@ -73,12 +73,49 @@ Item{
         }
     }
 
+    //! macOS-style magnification wave, delegate side (ported from NextKDE).
+    //! The tasks applet owns the pointer and the 0..1 amplitude and hands each
+    //! delegate the scale and the paint offset it must use; a delegate never
+    //! derives either from its own live geometry, so no slot can drag the wave
+    //! peak. `waveHost` is the only signal that this host runs a shared wave;
+    //! without it the historical per-delegate relay stays in charge.
+    property var waveHost: null
+    readonly property bool waveMode: waveHost !== null
+        && abilityItem.abilities !== null
+        && abilityItem.waveHost.sharedWave === true
+        && abilityItem.abilities.parabolic.factor.zoom > 1
+    property real waveDx: 0
+
+    function applyWave(scale, dx) {
+        //! Deliberately not gated on waveMode: the applet only calls this while
+        //! it owns the wave, and a delegate that refused the value would leave
+        //! the whole row on different frames (one icon grown, one not).
+        if (abilityItem.waveHost === null)
+            return;
+        abilityItem.waveDx = dx;
+        // The shared amplitude is already time-smoothed by the container, so
+        // the artwork follows it directly: a second spring here would lag one
+        // frame behind the displacement and make the icons ripple.
+        abilityItem.parabolicItem.snapZoom(Math.max(1, scale));
+    }
+
+    onWaveModeChanged: {
+        if (!abilityItem.waveMode)
+            abilityItem.waveDx = 0;
+    }
+
+    //! Paint-only horizontal/vertical offset of the whole delegate. The layout
+    //! slot, and therefore every other icon and the dock length, never sees it.
+    transform: Translate {
+        x: abilityItem.isHorizontal ? abilityItem.waveDx : 0
+        y: abilityItem.isHorizontal ? 0 : abilityItem.waveDx
+    }
+
     property bool isMonochromaticForcedContentItem: false
 
-    //! The magnified icon grows its slot and pushes its neighbours aside, so the
-    //! delegates rarely overlap any more. Keep raising the zoomed delegate anyway:
-    //! during the first frames the spring leads the layout, and the icon must not
-    //! be painted under the next index of the same ListView.
+    //! A magnified delegate is raised above its neighbours: during the first
+    //! frames the artwork leads the paint offset, and it must never be drawn
+    //! under the next index of the same ListView.
     z: (!isSeparator && _parabolicItem.zoom > 1.001)
        ? (1000 + Math.round(_parabolicItem.zoom * 100))
        : 0
@@ -409,6 +446,13 @@ Item{
     }
 
     function slotClearZoom(){
+        //! The shared wave owns the zoom while its amplitude is up: a stale
+        //! containment restore (the pointer crossed in from another applet, or
+        //! the row check briefly fell out) must not pull the icons down under a
+        //! pointer that is still on the row. The wave itself settles them back
+        //! to rest when the pointer leaves.
+        if (abilityItem.waveHost !== null && abilityItem.waveHost.waveActive)
+            return;
         //! Drive the spring target instead of the value so the icon settles back
         //! with the Rest preset instead of snapping.
         abilityItem.parabolicItem.zoomTarget = 1;

@@ -99,6 +99,12 @@ PlasmoidItem {
     //! keep their size, so no layout pass re-centres the row on every frame.
     property bool wavePointerInside: false
     property real wavePointer: NaN          // task row content pixels
+    //! Physical (scene) position that produced wavePointer. The peak has to be
+    //! aimed by the pointer's own movement: growing the capsule re-centres the
+    //! row inside the applet, which shifts the pointer's position in the row's
+    //! coordinates by half the growth, so a resting pointer used to re-aim the
+    //! peak a whole slot away and the icons shook left and right twice.
+    property point wavePointerAnchor: Qt.point(-10000, -10000)
     property real waveProgress: 0
     property bool waveDirty: true
     //! Time constants of the amplitude. Growing tracks the pointer, so it is
@@ -294,8 +300,23 @@ PlasmoidItem {
             //! every icon to rest on the very first frame of the fade and the
             //! amplitude would have nothing left to animate.
             if (inside) {
-                root.wavePointer = waveHover.hovered ? root.waveAxisAt(waveHover.point.position)
-                                                     : root.waveAxisFromScene();
+                const liveScene = waveHover.hovered
+                        ? waveHover.point.scenePosition
+                        : Qt.point(appletAbilities.parabolic.dockWaveSceneX,
+                                   appletAbilities.parabolic.dockWaveSceneY);
+                const anchor = root.wavePointerAnchor;
+
+                //! Re-aim the peak only when the pointer itself moved. A row that
+                //! slid under a resting pointer (the capsule grows around the
+                //! magnified icons and re-centres the row) must not move it: that
+                //! feedback shook the icons sideways on every entry.
+                if (!Number.isFinite(anchor.x)
+                        || Math.abs(liveScene.x - anchor.x) > 1.5
+                        || Math.abs(liveScene.y - anchor.y) > 1.5) {
+                    root.wavePointerAnchor = liveScene;
+                    root.wavePointer = waveHover.hovered ? root.waveAxisAt(waveHover.point.position)
+                                                         : root.waveAxisFromScene();
+                }
             }
 
             root.waveProgress = ParabolicWave.advance(root.waveProgress, root.waveTarget,

@@ -25,7 +25,18 @@ BridgeItem {
 
         function onSglPublishPointer(sceneX, sceneY, active) {
             if (host) {
-                host.noteDockSource("applet:" + appletIndex, sceneX, sceneY, active);
+                //! The strip is a second witness on the same applet, so it must
+                //! not share the applet's source id. The applet's own hover area
+                //! covers the whole applet, including the dock's edge margin, and
+                //! keeps the pointer while it sits on that margin; this strip only
+                //! covers the row and reports "not hovered" on every frame below
+                //! it. With one id the two deleted each other's source at frame
+                //! rate: the wave dropped, the applet shrank out from under a
+                //! pointer that never moved, the hover witness re-entered, and the
+                //! magnification rang two or three times before the geometry
+                //! settled. Distinct ids let both witnesses coexist, and the dock
+                //! still ends the wave once the last one of them leaves.
+                host.noteDockSource("strip:" + appletIndex, sceneX, sceneY, active);
             }
         }
     }

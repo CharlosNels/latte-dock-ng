@@ -2231,6 +2231,55 @@ ContainmentItem {
         }
     }
 
+    //! A pointer that rests on the dock's own screen-edge band has to keep the
+    //! magnification up. The row keeps its resting thickness while the wave
+    //! grows, but its screen-edge side shifts a couple of pixels, so a witness
+    //! attached to the applet flips its hover on and off while the pointer stands
+    //! still: the wave dropped, the row came back under the pointer, the hover
+    //! re-entered, and the magnification rang two or three times. This zone is
+    //! anchored to the containment, whose geometry never follows the wave, so its
+    //! hover is stable; it only witnesses the pointer and never takes clicks. It
+    //! covers only the screen-edge side, so the padding on the opposite side
+    //! still ends the wave.
+    Item {
+        id: dockEdgePointerZone
+
+        readonly property int edgeDepth: Math.max(14, Math.round(metrics.iconSize * 0.3))
+        readonly property bool horizontalEdge: !root.isVertical
+
+        width: horizontalEdge ? root.width : edgeDepth
+        height: horizontalEdge ? edgeDepth : root.height
+        x: plasmoid.location === PlasmaCore.Types.RightEdge ? root.width - edgeDepth : 0
+        y: plasmoid.location === PlasmaCore.Types.BottomEdge ? root.height - edgeDepth : 0
+
+        property point pointerPosition: dockEdgePointerHover.point.position
+
+        onPointerPositionChanged: {
+            if (dockEdgePointerHover.hovered) {
+                parabolic.setDockPointerFromItem(dockEdgePointerZone,
+                                                 pointerPosition.x, pointerPosition.y,
+                                                 "dockEdge", true);
+            }
+        }
+
+        HoverHandler {
+            id: dockEdgePointerHover
+            blocking: false
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        }
+
+        Connections {
+            target: dockEdgePointerHover
+
+            function onHoveredChanged() {
+                parabolic.setDockPointerFromItem(dockEdgePointerZone,
+                                                 dockEdgePointerHover.point.position.x,
+                                                 dockEdgePointerHover.point.position.y,
+                                                 "dockEdge", dockEdgePointerHover.hovered);
+            }
+        }
+    }
+
     Timer {
         id: initTimer
         interval: 500

@@ -4,6 +4,7 @@
 */
 
 #include <latte_debug.h>
+#include <kconfigsync.h>
 #include "detailsdialog.h"
 
 // local
@@ -108,7 +109,7 @@ void DetailsDialog::loadConfig()
 void DetailsDialog::saveConfig()
 {
     m_storage.writeEntry(QStringLiteral("windowSize"), size());
-    m_storage.sync();
+    Latte::syncConfig(m_storage);
 }
 
 }

@@ -4,6 +4,7 @@
 */
 
 #include <latte_debug.h>
+#include <kconfigsync.h>
 #include "layoutscontroller.h"
 
 // local
@@ -1207,7 +1208,7 @@ void Layouts::saveConfig()
     m_storage.writeEntry(QStringLiteral("columnWidths"), m_viewColumnWidths);
     m_storage.writeEntry(QStringLiteral("sortColumn"), m_viewSortColumn);
     m_storage.writeEntry(QStringLiteral("sortOrder"), static_cast<int>(m_viewSortOrder));
-    m_storage.sync();
+    Latte::syncConfig(m_storage);
 }
 
 }

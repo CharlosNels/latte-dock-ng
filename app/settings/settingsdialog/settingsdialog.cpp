@@ -6,6 +6,7 @@
 */
 
 #include <latte_debug.h>
+#include <kconfigsync.h>
 #include "settingsdialog.h"
 #include "config-latte.h"
 
@@ -637,7 +638,7 @@ void SettingsDialog::saveConfig()
 {
     m_storage.writeEntry(QStringLiteral("windowSize"), m_windowSize);
     m_storage.writeEntry(QStringLiteral("downloadWindowSize"), m_downloadWindowSize);
-    m_storage.sync();
+    Latte::syncConfig(m_storage);
 }
 
 }

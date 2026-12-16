@@ -388,6 +388,53 @@ PlasmaComponents.Page {
                         Layout.maximumWidth: Kirigami.Units.gridUnit * 4
                     }
                 }
+
+                RowLayout {
+                    Layout.minimumWidth: page.dialog.optionsWidth
+                    Layout.maximumWidth: Layout.minimumWidth
+                    spacing: units.smallSpacing
+                    enabled: plasmoid.configuration.animationsEnabled
+
+                    PlasmaComponents.Label {
+                        text: i18n("Zoom spread")
+                        horizontalAlignment: Text.AlignLeft
+                    }
+
+                    LatteComponents.Slider {
+                        id: spreadSlider
+                        Layout.fillWidth: true
+                        value: page.universalSettings.parabolicSpread
+                        from: 1
+                        to: 9
+                        stepSize: 2
+                        wheelEnabled: false
+
+                        function updateParabolicSpread() {
+                            if (!pressed) {
+                                page.universalSettings.parabolicSpread = value
+                            }
+                        }
+
+                        onPressedChanged: {
+                            updateParabolicSpread()
+                        }
+
+                        Component.onCompleted: {
+                            valueChanged.connect(updateParabolicSpread)
+                        }
+
+                        Component.onDestruction: {
+                            valueChanged.disconnect(updateParabolicSpread)
+                        }
+                    }
+
+                    PlasmaComponents.Label {
+                        text: i18nc("magnification spread radius in icons", "%1 icons", Number(spreadSlider.value / 2 + 0.5).toFixed(1))
+                        horizontalAlignment: Text.AlignRight
+                        Layout.minimumWidth: Kirigami.Units.gridUnit * 4
+                        Layout.maximumWidth: Kirigami.Units.gridUnit * 4
+                    }
+                }
             }
         }
         //! END: Items

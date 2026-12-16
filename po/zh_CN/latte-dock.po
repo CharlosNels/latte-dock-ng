@@ -2640,6 +2640,18 @@ msgstr "--- %"
 #, kde-format
 msgid "Zoom on hover"
 msgstr "鼠标悬停时放大"
+
+#: shell/package/contents/configuration/pages/AppearanceConfig.qml:395
+#, kde-format
+msgid "Zoom spread"
+msgstr "放大扩散范围"
+
+#: shell/package/contents/configuration/pages/AppearanceConfig.qml:421
+#, kde-format
+msgctxt "magnification spread radius in icons"
+msgid "%1 icons"
+msgstr "%1 个图标"
+
 #: shell/package/contents/configuration/pages/BehaviorConfig.qml:784
 #, kde-format
 msgid "Zoom widgets on hovering"

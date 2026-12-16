@@ -379,6 +379,7 @@ private Q_SLOTS:
     void preferredViewForShortcutsChangedSlot(Latte::View *view);
     void releaseGrab();
     void reloadSource();
+    void recreateView();
     void onPrepareForSleep(bool sleeping);
     void updateTransientWindowsTracking();
     void statusChanged(Plasma::Types::ItemStatus);
@@ -427,6 +428,7 @@ private:
     bool m_containsMouse{false};
     QSet<QWindow *> m_pointerWindows; //!< dock windows currently under the pointer (event-driven)
     bool m_inDelete{false};
+    int m_resumeGeneration{0};
     bool m_blueprintEditing{false};
     bool m_isPreferredForShortcuts{false};
     bool m_onPrimary{true};

@@ -56,6 +56,7 @@
 #include <QMenu>
 
 #include <algorithm>
+#include <cstdlib>
 
 // KDe
 #include <KActionCollection>
@@ -564,21 +565,63 @@ void View::reloadSource()
     }
 }
 
+void View::recreateView()
+{
+    if (m_layout && containment()) {
+        //! Never clear the QML component cache here. Since Plasma 6.8 the view
+        //! shares PlasmaQuick::globalEngine() with every applet, so clearing it
+        //! frees compiled QML types and module exports that live applets and
+        //! delegates still reference. After resume PulseAudio rebuilds its
+        //! models, delegates are instantiated and binding evaluation crashes in
+        //! QV4::Module::resolveExport. Recreating the view alone registers a
+        //! fresh compositor surface and restores the auto-hide edge.
+        m_layout->recreateView(containment(), settingsWindowIsShown());
+    }
+}
+
 void View::onPrepareForSleep(bool sleeping)
 {
-    if (sleeping || m_inDelete || !m_layout || !containment() || inEditMode()) {
+    if (sleeping) {
+        //! Cancel a pending resume action when the system goes back to sleep.
+        ++m_resumeGeneration;
         return;
     }
 
+    if (m_inDelete || !m_layout || !containment() || inEditMode()) {
+        return;
+    }
+
+    const int generation = ++m_resumeGeneration;
+
     //! Give the compositor time to finish re-creating its outputs before the
-    //! dock surface is recreated on top of them.
-    QTimer::singleShot(2000, this, [this]() {
-        if (m_inDelete || !m_layout || !containment() || inEditMode()) {
+    //! dock is brought back on top of them.
+    QTimer::singleShot(4000, this, [this, generation]() {
+        if (generation != m_resumeGeneration || m_inDelete || !m_layout || !containment() || inEditMode()) {
             return;
         }
 
+        //! Rebuilding only the view left the dock invisible until a manual
+        //! restart: the fresh surface was created while the compositor was
+        //! still tearing down and re-creating its outputs, and the dock never
+        //! mapped again. Let systemd restart the whole process instead;
+        //! Restart=on-failure brings it back in a few seconds and the fresh
+        //! process initialises against the restored outputs exactly like a
+        //! manual restart does.
+        if (qEnvironmentVariableIsSet("INVOCATION_ID")) {
+            qCDebug(latteView) << "restarting latte after system resume...";
+            //! Match the manual `systemctl --user restart` path: marking the
+            //! session as ending selects the fast, bounded teardown instead of
+            //! letting the slide-out/config cleanup delay the restart.
+            qputenv("LATTE_SESSION_ENDING", "1");
+            qApp->setProperty("latte_session_ending", true);
+            QCoreApplication::exit(EXIT_FAILURE);
+            return;
+        }
+
+        //! Manual/debug runs without a service manager keep the lighter
+        //! view-only rebuild (without clearing the shared QML component cache).
         qCDebug(latteView) << "recreating view after system resume...";
-        reloadSource();
+        recreateView();
     });
 }
 
